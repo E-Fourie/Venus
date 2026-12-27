@@ -3,3 +3,14 @@ target
 build
 raycast-env.d.ts
 .DS_Store
+
+# Keys and passwords never go in git. Only the blank .example files do.
+.env
+.env.*
+*.env
+*.env.*
+.envrc
+.dev.vars*
+!.env.example
+!*.env.example
+!.dev.vars.example
