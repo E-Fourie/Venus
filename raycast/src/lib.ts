@@ -40,10 +40,11 @@ export interface Type {
   name: string;
   note: string;
   model: boolean;
+  dna: boolean;
   files: string[];
 }
 export interface Selection {
-  files: { path: string; kind: "image" | "pdf" | "doc" | "slides" | "sheet" | "model" }[];
+  files: { path: string; kind: "image" | "pdf" | "doc" | "slides" | "sheet" | "model" | "dna" }[];
   types: Type[];
 }
 export const only = (s: Selection | undefined, kind: string) => (s?.files ?? []).filter((f) => f.kind === kind).map((f) => f.path);
@@ -68,10 +69,13 @@ export interface Job {
   /** a type, "combined" for one PDF, or nothing to keep the type and only resize */
   to?: string;
   size?: string;
+  /** a PDF or sequence tool, and the pages, size or turn that goes with it */
+  tool?: "revcomp" | "rna" | "dna" | "protein" | "compress" | "split" | "extract" | "delete" | "rotate";
+  detail?: string;
 }
 /** Convert with a running toast, then say where it went. */
-export async function convert({ files, to, size }: Job): Promise<void> {
-  const toast = await showToast({ style: Toast.Style.Animated, title: "Converting…", message: called(files) });
+export async function convert({ files, to, size, tool, detail }: Job): Promise<void> {
+  const toast = await showToast({ style: Toast.Style.Animated, title: tool ? "Working…" : "Converting…", message: called(files) });
   // Word and the others may ask for permission the first time, behind other windows.
   const hint = setTimeout(() => (toast.message = "Still going. If an app is asking for permission, allow it."), 15_000);
   const quality = getPreferenceValues<{ quality?: string }>().quality || "90";
@@ -89,7 +93,8 @@ export async function convert({ files, to, size }: Job): Promise<void> {
   else
     for (const [i, f] of files.entries()) {
       if (files.length > 1) toast.message = `${i + 1} of ${files.length}: ${path.basename(f)}`;
-      await ask(["convert", "--quality", quality, ...(to ? ["--to", to] : []), ...(size ? ["--size", size] : [])], [f]);
+      if (tool) await ask([tool, ...(detail ? (tool === "compress" ? ["--size", detail] : [detail]) : [])], [f]);
+      else await ask(["convert", "--quality", quality, ...(to ? ["--to", to] : []), ...(size ? ["--size", size] : [])], [f]);
     }
   clearTimeout(hint);
   if (!failed.length) {
@@ -98,7 +103,7 @@ export async function convert({ files, to, size }: Job): Promise<void> {
     return;
   }
   toast.style = Toast.Style.Failure;
-  toast.title = saved.length ? `Saved ${saved.length}, couldn't convert ${failed.length}` : `Couldn't convert ${called(failed.map((f) => f.file))}`;
+  toast.title = saved.length ? `Saved ${saved.length}, ${failed.length} didn't work` : `Couldn't change ${called(failed.map((f) => f.file))}`;
   toast.message = failed[0].why;
   if (saved.length) toast.primaryAction = { title: "Show in Finder", onAction: () => showInFinder(saved[0]) };
   else if (files.length === 1) toast.primaryAction = { title: "Open the File", onAction: () => open(files[0]) };

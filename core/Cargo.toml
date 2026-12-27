@@ -1,6 +1,6 @@
 [package]
 name = "venus"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 description = "Convert images, documents, 3D models, text and times"
@@ -17,6 +17,10 @@ base64 = "0.22"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 iana-time-zone = "0.1"
 webp = { version = "0.3", default-features = false }
+lopdf = { version = "0.48.0", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+roxmltree = { version = "0.20", default-features = false, features = ["std"] }
+flate2 = "1.1.11"
 
 [profile.release]
 opt-level = "s"
@@ -26,6 +30,7 @@ panic = "abort"
 strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"

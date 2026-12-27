@@ -3,9 +3,11 @@
 mod convert;
 #[cfg(target_os = "macos")]
 mod gui;
+mod dna;
 mod mcp;
 mod mesh;
 mod office;
+mod pdf;
 mod raycast;
 mod text;
 mod time;
@@ -22,7 +24,14 @@ const HELP: &str = "Venus converts files, text and times.
   venus part.step --to stl               3D and CAD: stl 3mf step obj iges dxf glb ply brep off
   venus *.png --to webp --size 500kb     --size also takes 50%, 1200 (longest side), 1200w, 800h, 1200x800
   venus resize photo.jpg 1200            the same type, a new size
-  venus combine *.jpg                    images into one PDF
+  venus combine a.pdf b.pdf scan.jpg     PDFs and images into one PDF
+  venus compress report.pdf              a smaller PDF; --size 2mb for one under that
+  venus split report.pdf [1-3,4-6]       a PDF for each page, or for each of those
+  venus extract report.pdf 1-3,5         those pages as a new PDF
+  venus delete report.pdf 4              a copy without those pages
+  venus rotate report.pdf right [1-3]    or left, or 180
+  venus plasmid.dna --to fa              DNA: fa gb gff csv, from SnapGene, GenBank, EMBL, FASTA, FASTQ, .ab1
+  venus revcomp plasmid.gb               the other strand; also venus rna, dna and protein
   venus case snake \"Some text\"           or pipe text in; venus case lists the styles
   venus time \"3pm Friday Sydney to London\"
   venus types [files]                    what can become what
@@ -50,7 +59,7 @@ pub fn choices(files: &[PathBuf]) -> Value {
     let can = convert::savable();
     let ok: Vec<_> = types::FORMATS.iter().filter(|f| can.contains(&f.id.to_string())).map(|f| {
         let l: Vec<_> = files.iter().filter(|p| types::targets(p).contains(&f.id)).collect();
-        json!({ "id": f.id, "name": f.name, "note": f.note, "model": f.model, "files": l })
+        json!({ "id": f.id, "name": f.name, "note": f.note, "model": f.of == types::Kind::Model, "dna": f.of == types::Kind::Dna, "files": l })
     }).filter(|v| files.is_empty() || !v["files"].as_array().unwrap().is_empty()).collect();
     let mut known: Vec<_> = files.iter().filter(|p| types::kind(p).is_some()).collect();
     known.sort_by(|a, b| types::natural(a, b));
@@ -65,6 +74,20 @@ pub fn all(files: &[PathBuf], to: Option<&str>, o: &Options, mut each: impl FnMu
         each(f, &r);
         match r { Ok(v) => saved.extend(v), Err(e) => failed.push((f.clone(), e)) }
     }
+    (saved, failed)
+}
+
+/// The same thing done to each PDF
+pub fn edit(files: &[PathBuf], act: &pdf::Act, o: &Options) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
+    let (mut saved, mut failed) = (vec![], vec![]);
+    for f in files { match pdf::work(f, act, o) { Ok(v) => saved.extend(v), Err(e) => failed.push((f.clone(), e)) } }
+    (saved, failed)
+}
+
+/// The same change to each sequence file
+pub fn change(files: &[PathBuf], act: &str, o: &Options) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
+    let (mut saved, mut failed) = (vec![], vec![]);
+    for f in files { match dna::work(f, act, o) { Ok(v) => saved.extend(v), Err(e) => failed.push((f.clone(), e)) } }
     (saved, failed)
 }
 
@@ -102,7 +125,7 @@ fn main() {
 }
 fn cli(mut list: Vec<String>) -> Res<()> {
     let cmd = list.first().cloned().unwrap_or_default();
-    const COMMANDS: [&str; 10] = ["resize", "combine", "case", "time", "types", "mcp", "raycast", "link", "convert", "version"];
+    const COMMANDS: [&str; 20] = ["revcomp", "rna", "dna", "protein", "merge", "compress", "split", "extract", "delete", "rotate", "resize", "combine", "case", "time", "types", "mcp", "raycast", "link", "convert", "version"];
     if cmd.is_empty() || matches!(cmd.as_str(), "help" | "--help" | "-h") { say(HELP); return Ok(()) }
     if matches!(cmd.as_str(), "--version" | "-v") { say(env!("CARGO_PKG_VERSION")); return Ok(()) }
     if COMMANDS.contains(&cmd.as_str()) { list.remove(0); }
@@ -144,7 +167,29 @@ fn cli(mut list: Vec<String>) -> Res<()> {
             for r in std::iter::once(&v["from"]).chain(v["to"].as_array().unwrap()) { let g = |k: &str| r[k].as_str().unwrap_or("").to_string(); say(format!("{:16}{:>9}  {:16}  {}", g("place"), g("time"), g("date"), if g("short").is_empty() { g("offset") } else { format!("{} ({})", g("offset"), g("short")) })) }
             if let Some(n) = m.note { say(n) }
         }
-        "combine" => { let p = convert::combine(&paths(&a.words), &a.o)?; if !a.json { say(p.display()) } finish(vec![p], vec![], a.json) }
+        "revcomp" | "rna" | "dna" | "protein" => {
+            if a.words.is_empty() { return Err("Which files?".into()) }
+            let (s, f) = change(&paths(&a.words), &cmd, &a.o);
+            if !a.json { s.iter().for_each(|p| say(p.display())); f.iter().for_each(|(_, e)| eprintln!("{e}")) }
+            finish(s, f, a.json);
+        }
+        "compress" | "split" | "extract" | "delete" | "rotate" => {
+            if a.words.is_empty() { return Err("Which PDF?".into()) }
+            // What isn't a file is the turn or the pages, whichever order they come in
+            let (files, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut a.words).into_iter().partition(|w| w.to_lowercase().ends_with(".pdf") || Path::new(w).exists() && !w.chars().all(|c| c.is_ascii_digit() || " ,;-".contains(c)));
+            let mut rest = rest;
+            let name = if cmd != "rotate" { cmd.as_str() } else {
+                let turn = |w: &String| match w.to_lowercase().as_str() { "right" | "90" => Some("right"), "left" | "-90" | "270" => Some("left"), "180" | "flip" => Some("flip"), _ => None };
+                let i = rest.iter().position(|w| turn(w).is_some()).ok_or("Which way? For example: venus rotate report.pdf right")?;
+                turn(&rest.remove(i)).unwrap()
+            };
+            let detail = match a.o.resize { Some(convert::Resize::Bytes(b)) => format!("{}kb", b as f64 / 1e3), Some(_) => return Err("How large may it be? For example: --size 2mb".into()), None => rest.join(if cmd == "compress" { "" } else { "," }) };
+            if files.is_empty() { return Err(format!("There's no file called \"{}\".", rest.first().cloned().unwrap_or_default())) }
+            let (s, f) = edit(&paths(&files), &pdf::act(name, &detail)?, &a.o);
+            if !a.json { s.iter().for_each(|p| say(p.display())); for (p, e) in &f { if files.len() > 1 { eprintln!("{}: {e}", p.display()) } else { eprintln!("{e}") } } }
+            finish(s, f, a.json);
+        }
+        "combine" | "merge" => { let p = convert::combine(&paths(&a.words), &a.o)?; if !a.json { say(p.display()) } finish(vec![p], vec![], a.json) }
         _ => {
             if cmd == "resize" && a.o.resize.is_none() {
                 // the size can come first or last: whichever isn't a file

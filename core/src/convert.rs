@@ -18,6 +18,13 @@ pub enum Resize { Percent(f64), Width(u32), Height(u32), /// the longest side
 #[derive(Clone)]
 pub struct Options { pub quality: u8, pub resize: Option<Resize>, /// next to the original if not given
     pub folder: Option<PathBuf> }
+impl Options {
+    /// Where copies of this file go
+    pub fn folder(&self, file: &Path) -> Res<PathBuf> {
+        let dir = self.folder.clone().unwrap_or_else(|| file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).into());
+        if dir.is_dir() { Ok(dir) } else { Err(format!("There's no folder {}.", dir.display())) }
+    }
+}
 impl Default for Options { fn default() -> Self { Options { quality: 90, resize: None, folder: None } } }
 
 pub fn helper(name: &str) -> PathBuf {
@@ -67,14 +74,14 @@ fn keep(from: &Path, to: &Path) -> Res<()> {
     fs::File::open(from).and_then(|mut f| std::io::copy(&mut f, &mut out)).map_err(|x| { let _ = fs::remove_file(to); e(x) })?;
     Ok(())
 }
-fn save(outs: Vec<PathBuf>, make: impl FnOnce(&[PathBuf]) -> Res<()>) -> Res<Vec<PathBuf>> {
+pub fn save(outs: Vec<PathBuf>, make: impl FnOnce(&[PathBuf]) -> Res<()>) -> Res<Vec<PathBuf>> {
     let dir = Temp::new()?;
     let tmp: Vec<PathBuf> = outs.iter().enumerate().map(|(i, o)| dir.0.join(format!("{i}.{}", ext(o)))).collect();
     make(&tmp)?;
     for (t, o) in tmp.iter().zip(&outs) { keep(t, o)? }
     Ok(outs)
 }
-fn taken(p: &Path) -> bool { p.symlink_metadata().is_ok() }
+pub fn taken(p: &Path) -> bool { p.symlink_metadata().is_ok() }
 fn img(a: &[&std::ffi::OsStr]) -> Res<String> { run(helper("venus-image"), a, 400) }
 
 /// Save a picture as `out`'s type at this size and quality.
@@ -100,7 +107,7 @@ pub fn savable() -> Vec<String> {
     let images = img(args!["formats"]).unwrap_or_default();
     let mut l: Vec<String> = images.split_whitespace().map(str::to_string).collect();
     l.extend(["pdf", "webp"].map(str::to_string));
-    l.extend(crate::types::FORMATS.iter().filter(|f| f.model).map(|f| f.id.to_string()));
+    l.extend(crate::types::FORMATS.iter().filter(|f| f.of != Kind::Image).map(|f| f.id.to_string()));
     l
 }
 /// The new size in pixels, keeping its shape.
@@ -144,14 +151,14 @@ pub fn bytes(n: u64) -> String { if n >= 1_000_000 { format!("{}MB", ((n as f64 
 pub fn convert(file: &Path, to: &str, o: &Options) -> Res<Vec<PathBuf>> {
     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
     if !file.exists() { return Err(format!("{name} isn't there.")) }
-    let to = format(to).ok_or_else(|| format!("Venus can't save {} files.", to.trim_start_matches('.').to_uppercase()))?.id;
+    let to = format(to).ok_or_else(|| format!("Venus can't save {} files.", to.trim_start_matches('.').to_uppercase()))?;
+    let (to, of) = (to.id, to.of);
     let no = || format!("{name} can't be saved as {}.", to.to_uppercase());
-    let dir = o.folder.clone().unwrap_or_else(|| file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).into());
-    if !dir.is_dir() { return Err(format!("There's no folder {}.", dir.display())) }
+    let dir = o.folder(file)?;
     let plain = || vec![free_name(&dir, file, "", to, &taken)];
     match kind(file).ok_or_else(|| format!("{name} isn't a type Venus can convert."))? {
         Kind::Image if to == "pdf" => save(plain(), |t| img(args!["images-pdf", t[0], file]).map(|_| ())),
-        Kind::Image if !crate::types::FORMATS.iter().any(|f| f.id == to && f.model) => {
+        Kind::Image if of == Kind::Image => {
             let full = sized(file)?;
             let Some(r) = o.resize else { return save(plain(), |t| draw(file, &t[0], full.0, full.1, o.quality)) };
             let t = Temp::new()?;
@@ -178,17 +185,29 @@ pub fn convert(file: &Path, to: &str, o: &Options) -> Res<Vec<PathBuf>> {
             })
         }
         k @ (Kind::Doc | Kind::Slides | Kind::Sheet) if to == "pdf" => save(plain(), |t| office::to_pdf(file, k, &t[0])),
-        Kind::Model if targets_model(to) => save(plain(), |t| model(file, to, &t[0])),
+        Kind::Model if of == Kind::Model => save(plain(), |t| model(file, to, &t[0])),
+        Kind::Dna if of == Kind::Dna => { let out = plain(); let b = crate::dna::convert(file, to, &out[0])?; save(out, |t| fs::write(&t[0], b).map_err(|e| e.to_string())) }
         _ => Err(no()),
     }
 }
-fn targets_model(to: &str) -> bool { crate::types::FORMATS.iter().any(|f| f.id == to && f.model) }
 
-/// Several images, in the order given, as the pages of one PDF named after the first.
+/// Several images and PDFs, in the order given, as one PDF named after the first.
 pub fn combine(files: &[PathBuf], o: &Options) -> Res<PathBuf> {
-    let first = files.first().ok_or("There are no images to combine.")?;
-    if let Some(f) = files.iter().find(|f| kind(f) != Some(Kind::Image)) { return Err(format!("{} isn't an image.", f.file_name().unwrap_or_default().to_string_lossy())) }
-    let dir = o.folder.clone().unwrap_or_else(|| first.parent().unwrap_or(Path::new(".")).into());
+    let first = files.first().ok_or("There's nothing to combine.")?;
+    if let Some(f) = files.iter().find(|f| !matches!(kind(f), Some(Kind::Image | Kind::Pdf))) { return Err(format!("{} isn't an image or a PDF.", f.file_name().unwrap_or_default().to_string_lossy())) }
+    let dir = o.folder(first)?;
+    if files.iter().any(|f| kind(f) == Some(Kind::Pdf)) {
+        if files.len() < 2 { return Err("Choose at least two files to combine.".into()) }
+        let t = Temp::new()?;
+        let mut parts = vec![];
+        for (i, f) in files.iter().enumerate() {
+            if kind(f) == Some(Kind::Pdf) { parts.push(f.clone()); continue }
+            let p = t.0.join(format!("{i}.pdf"));
+            img(args!["images-pdf", p, f])?;
+            parts.push(p);
+        }
+        return save(vec![free_name(&dir, first, " combined", "pdf", &taken)], |t| crate::pdf::merge(&parts, &t[0])).map(|mut v| v.remove(0));
+    }
     save(vec![free_name(&dir, first, "", "pdf", &taken)], |t| {
         let mut a = args!["images-pdf", t[0]].to_vec();
         a.extend(files.iter().map(|p| p.as_os_str()));

@@ -2,32 +2,44 @@
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Image, Pdf, Doc, Slides, Sheet, Model }
-const KINDS: [(Kind, &[&str]); 6] = [
+pub enum Kind { Image, Pdf, Doc, Slides, Sheet, Model, Dna }
+const KINDS: [(Kind, &[&str]); 7] = [
     (Kind::Image, &["jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "gif", "bmp", "svg", "psd", "ico", "icns", "jp2", "dng", "cr2", "cr3", "nef", "arw", "raf"]),
     (Kind::Pdf, &["pdf"]),
     (Kind::Doc, &["docx", "doc", "rtf", "odt", "txt", "html", "htm", "pages"]),
     (Kind::Slides, &["pptx", "ppt", "key", "odp"]),
     (Kind::Sheet, &["xlsx", "xls", "csv", "numbers", "ods"]),
     (Kind::Model, &["stl", "obj", "3mf", "step", "stp", "iges", "igs", "brep", "brp", "glb", "gltf", "ply", "off"]),
+    (Kind::Dna, &["dna", "gb", "gbk", "gbff", "gbf", "genbank", "ape", "embl", "fa", "fasta", "fna", "ffn", "frn", "faa", "fas", "fsa", "fastq", "fq", "ab1", "abi", "seq"]),
 ];
-pub struct Format { pub id: &'static str, pub name: &'static str, pub note: &'static str, pub model: bool }
-const fn f(id: &'static str, name: &'static str, note: &'static str, model: bool) -> Format { Format { id, name, note, model } }
+pub struct Format { pub id: &'static str, pub name: &'static str, pub note: &'static str, /// the kind of file it's saved from: pictures, models or sequences
+    pub of: Kind }
+const fn f(id: &'static str, name: &'static str, note: &'static str, of: Kind) -> Format { Format { id, name, note, of } }
 /// The order they're listed in: what people convert to most comes first.
-pub const FORMATS: [Format; 19] = [
-    f("jpg", "JPG", "Opens everywhere, small", false), f("png", "PNG", "No quality loss, keeps transparency", false), f("pdf", "PDF", "A document", false),
-    f("webp", "WebP", "Small, for websites", false), f("heic", "HEIC", "Small, for Apple devices", false), f("avif", "AVIF", "Smallest, for newer browsers", false),
-    f("tiff", "TIFF", "For printing and editing", false), f("gif", "GIF", "256 colours, first frame only", false), f("bmp", "BMP", "Uncompressed, for older programs", false),
-    f("stl", "STL", "For 3D printing", true), f("3mf", "3MF", "For 3D printing, keeps the units", true), f("step", "STEP", "For CAD and CNC programs", true), f("obj", "OBJ", "For 3D design programs", true),
-    f("iges", "IGES", "For older CAD and CNC programs", true), f("dxf", "DXF", "3D faces, for AutoCAD and CAM", true), f("glb", "GLB", "For websites, AR and games", true),
-    f("ply", "PLY", "For 3D scans", true), f("brep", "BREP", "For FreeCAD and OpenCascade", true), f("off", "OFF", "For geometry programs", true),
+pub const FORMATS: [Format; 24] = [
+    f("jpg", "JPG", "Opens everywhere, small", Kind::Image), f("png", "PNG", "No quality loss, keeps transparency", Kind::Image), f("pdf", "PDF", "A document", Kind::Image),
+    f("webp", "WebP", "Small, for websites", Kind::Image), f("heic", "HEIC", "Small, for Apple devices", Kind::Image), f("avif", "AVIF", "Smallest, for newer browsers", Kind::Image),
+    f("tiff", "TIFF", "For printing and editing", Kind::Image), f("gif", "GIF", "256 colours, first frame only", Kind::Image), f("bmp", "BMP", "Uncompressed, for older programs", Kind::Image),
+    f("stl", "STL", "For 3D printing", Kind::Model), f("3mf", "3MF", "For 3D printing, keeps the units", Kind::Model), f("step", "STEP", "For CAD and CNC programs", Kind::Model), f("obj", "OBJ", "For 3D design programs", Kind::Model),
+    f("iges", "IGES", "For older CAD and CNC programs", Kind::Model), f("dxf", "DXF", "3D faces, for AutoCAD and CAM", Kind::Model), f("glb", "GLB", "For websites, AR and games", Kind::Model),
+    f("ply", "PLY", "For 3D scans", Kind::Model), f("brep", "BREP", "For FreeCAD and OpenCascade", Kind::Model), f("off", "OFF", "For geometry programs", Kind::Model),
+    f("fa", "FASTA", "The sequence alone, for nearly any program", Kind::Dna), f("gb", "GenBank", "The sequence with its features", Kind::Dna), f("fastq", "FASTQ", "With quality scores", Kind::Dna),
+    f("gff", "GFF3", "The features alone, as a table", Kind::Dna), f("csv", "CSV", "Names, lengths, GC and sequences, for spreadsheets", Kind::Dna),
 ];
 pub fn format(id: &str) -> Option<&'static Format> { let id = same(id.trim_start_matches('.')); FORMATS.iter().find(|f| f.id == id) }
-pub fn ext(p: &Path) -> String { p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() }
+pub fn ext(p: &Path) -> String {
+    let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    unzipped(p).map(|p| ext(&p)).unwrap_or(e)
+}
+/// "reads.fastq.gz" is a FASTQ file: sequences are often kept squashed.
+fn unzipped(p: &Path) -> Option<PathBuf> {
+    if !p.extension()?.eq_ignore_ascii_case("gz") { return None }
+    Some(p.with_extension("")).filter(|p| kind(p) == Some(Kind::Dna))
+}
 /// One name for types that have two.
 pub fn same(e: &str) -> String {
     let e = e.to_lowercase();
-    match e.as_str() { "jpeg" => "jpg", "tif" => "tiff", "heif" => "heic", "stp" => "step", "igs" => "iges", "brp" => "brep", _ => return e }.into()
+    match e.as_str() { "jpeg" => "jpg", "tif" => "tiff", "heif" => "heic", "stp" => "step", "igs" => "iges", "brp" => "brep", "fasta" | "fna" | "ffn" | "frn" | "faa" | "fas" | "fsa" => "fa", "gbk" | "gbff" | "gbf" | "genbank" | "ape" => "gb", "fq" => "fastq", "abi" => "ab1", "gff3" => "gff", _ => return e }.into()
 }
 pub fn kind(p: &Path) -> Option<Kind> { let e = ext(p); KINDS.iter().find(|k| k.1.contains(&e.as_str())).map(|k| k.0) }
 
@@ -37,11 +49,13 @@ pub fn targets(p: &Path) -> Vec<&'static str> {
     match kind(p) {
         None => vec![],
         Some(Kind::Pdf) => vec!["jpg", "png"],
-        Some(k @ (Kind::Image | Kind::Model)) => FORMATS.iter().filter(|f| f.model == (k == Kind::Model) && f.id != now).map(|f| f.id).collect(),
+        // Only some have features or quality scores to keep
+        Some(Kind::Dna) => FORMATS.iter().filter(|f| f.of == Kind::Dna && f.id != now && match f.id { "gff" => matches!(now.as_str(), "gb" | "dna" | "embl"), "fastq" => now == "ab1", _ => true }).map(|f| f.id).collect(),
+        Some(k @ (Kind::Image | Kind::Model)) => FORMATS.iter().filter(|f| f.of == k && f.id != now).map(|f| f.id).collect(),
         Some(_) => vec!["pdf"],
     }
 }
-fn stem(p: &Path) -> String { p.file_stem().unwrap_or_default().to_string_lossy().into_owned() }
+pub fn stem(p: &Path) -> String { let q = unzipped(p); q.as_deref().unwrap_or(p).file_stem().unwrap_or_default().to_string_lossy().into_owned() }
 /// The same name with a new extension. If that's taken, "name 2.jpg", as Finder does. Nothing is ever replaced.
 pub fn free_name(dir: &Path, file: &Path, extra: &str, ext: &str, taken: &dyn Fn(&Path) -> bool) -> PathBuf {
     let base = stem(file) + extra;
@@ -74,7 +88,9 @@ mod tests {
         assert_eq!(targets(p("x.pdf")), ["jpg", "png"]);
         assert_eq!(targets(p("x.docx")), ["pdf"]);
         assert!(targets(p("x.stl")).contains(&"step") && !targets(p("x.stl")).contains(&"jpg") && !targets(p("x.png")).contains(&"stl"));
-        assert!(targets(p("x.zip")).is_empty());
+        assert!(targets(p("x.zip")).is_empty() && targets(p("x.txt.gz")).is_empty());
+        assert_eq!((targets(p("x.dna")), targets(p("x.fastq.gz"))), (vec!["fa", "gb", "gff", "csv"], vec!["fa", "gb", "csv"]));
+        assert_eq!(free_name(p("/a"), p("/a/r.1.fastq.gz"), "", "fa", &|_| false), p("/a/r.1.fa"));
         assert_eq!(format(".JPEG").unwrap().id, "jpg");
     }
     #[test]

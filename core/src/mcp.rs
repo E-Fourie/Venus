@@ -1,6 +1,6 @@
 //! An MCP server on stdin and stdout, so Claude and other assistants can use Venus. One JSON message a line.
 use crate::convert::{combine, parse_size, Options, Res};
-use crate::{all, places, text, time, types, zones};
+use crate::{all, change, dna, edit, pdf, places, text, time, types, zones};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -14,12 +14,16 @@ fn tools() -> Value {
     let safe = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
     let reads = json!({ "readOnlyHint": true, "openWorldHint": false });
     json!([
-        { "name": "convert_files", "title": "Convert files", "annotations": safe, "description": "Convert files on this Mac to another type, saving copies; originals are never changed or replaced. Images to jpg, png, webp, heic, avif, tiff, gif, bmp or pdf. PDFs to jpg or png, one per page. Documents, slides and sheets to pdf. 3D and CAD models (stl, obj, 3mf, step, iges, brep, glb, gltf, ply, off) to each other or dxf; triangle models saved as step, iges or brep become flat facets, not true curves.",
+        { "name": "convert_files", "title": "Convert files", "annotations": safe, "description": "Convert files on this Mac to another type, saving copies; originals are never changed or replaced. Images to jpg, png, webp, heic, avif, tiff, gif, bmp or pdf. PDFs to jpg or png, one per page. Documents, slides and sheets to pdf. 3D and CAD models (stl, obj, 3mf, step, iges, brep, glb, gltf, ply, off) to each other or dxf. DNA, RNA and protein (SnapGene .dna, GenBank, EMBL, FASTA, FASTQ, Sanger .ab1, or any of them gzipped) to fa, gb, gff, csv or fastq; a file with one sequence takes the file's name as its header. Triangle models saved as step, iges or brep become flat facets, not true curves.",
           "inputSchema": { "type": "object", "required": ["files", "to"], "properties": { "files": files, "to": { "type": "string", "enum": ids }, "size": { "type": "string", "description": "Also resize images: see resize_images" }, "quality": quality, "folder": folder } } },
         { "name": "resize_images", "title": "Resize images", "annotations": safe, "description": "Save resized copies of images, keeping their shape and type.",
           "inputSchema": { "type": "object", "required": ["files", "size"], "properties": { "files": files, "size": { "type": "string", "description": "50% for a percentage, 1200 for the longest side in pixels, 1200w or 800h for the width or height, 1200x800 to fit inside, or 500 KB / 2 MB for the largest file size" }, "to": { "type": "string", "enum": ids, "description": "Change the type too" }, "quality": quality, "folder": folder } } },
-        { "name": "combine_to_pdf", "title": "Images into one PDF", "annotations": safe, "description": "Put several images into one PDF, one per page, in the order given.",
+        { "name": "combine_to_pdf", "title": "Combine into one PDF", "annotations": safe, "description": "Put several PDFs and images into one PDF, in the order given.",
           "inputSchema": { "type": "object", "required": ["files"], "properties": { "files": files, "folder": folder } } },
+        { "name": "edit_pdf", "title": "PDF tools", "annotations": safe, "description": "Save a changed copy of each PDF: compress it (pictures are made lighter, text is untouched), split it, extract or delete pages, or turn pages.",
+          "inputSchema": { "type": "object", "required": ["files", "action"], "properties": { "files": files, "action": { "type": "string", "enum": ["compress", "split", "extract", "delete", "turn_right", "turn_left", "turn_180"] }, "pages": { "type": "string", "description": "Such as \"1-3, 5, 8-\" or \"last\". Needed for extract and delete. For split, each part becomes a file; one for each page if left out. For turning, every page if left out." }, "max_size": { "type": "string", "description": "For compress: the largest the file may be, such as 2 MB. A sensible balance if left out." }, "folder": folder } } },
+        { "name": "change_sequence", "title": "Change DNA or RNA", "annotations": safe, "description": "Save a changed copy of each sequence file as FASTA: the reverse complement, as RNA, as DNA, or as protein (each annotated coding sequence, or the whole sequence from its first base if none is marked).",
+          "inputSchema": { "type": "object", "required": ["files", "action"], "properties": { "files": files, "action": { "type": "string", "enum": dna::ACTS.map(|a| a.0) }, "folder": folder } } },
         { "name": "change_case", "title": "Change case", "annotations": reads, "description": "Change the case or naming style of text. Each line is changed on its own.",
           "inputSchema": { "type": "object", "required": ["text", "style"], "properties": { "text": { "type": "string" }, "style": { "type": "string", "enum": styles } } } },
         { "name": "convert_time", "title": "Convert time zones", "annotations": reads, "description": "Show a time in other places, allowing for daylight saving on that date.",
@@ -52,6 +56,18 @@ fn call(name: &str, a: &Value) -> Res<(String, Value)> {
             files_out(s, f)
         }
         "combine_to_pdf" => files_out(vec![combine(&files, &o)?], vec![]),
+        "edit_pdf" => {
+            if files.is_empty() { return Err("Which files?".into()) }
+            let action = need("action")?;
+            let name = match action.as_str() { "turn_right" => "right", "turn_left" => "left", "turn_180" => "flip", a => a };
+            let (s, f) = edit(&files, &pdf::act(name, &str(if name == "compress" { "max_size" } else { "pages" }).unwrap_or_default())?, &o);
+            files_out(s, f)
+        }
+        "change_sequence" => {
+            if files.is_empty() { return Err("Which files?".into()) }
+            let (s, f) = change(&files, &need("action")?, &o);
+            files_out(s, f)
+        }
         "change_case" => { let t = text::change(&need("text")?, &need("style")?)?; Ok((t.clone(), json!({ "text": t }))) }
         "convert_time" => {
             let mut m = time::read(&need("time")?, chrono::Utc::now(), time::home())?;

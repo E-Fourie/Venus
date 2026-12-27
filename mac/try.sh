@@ -22,4 +22,21 @@ P=$(pgrep -f "Venus.app/Contents/MacOS/Venus" | head -1); [[ -n "$P" ]] || { ech
 open -a /Applications/Venus.app "$D/look.svg" "$D/part.step"; sleep 4; shot 2-files
 kill -0 "$P" || { echo "The app closed when given files."; exit 1; }
 echo "memory: $(footprint "$P" 2>/dev/null | grep -m1 -iE 'footprint' || ps -o rss= -p "$P")"
+# The other tabs, by clicking them, and at night
+click() { osascript -e "tell application \"System Events\" to tell process \"Venus\" to click button \"$1\" of group 1 of window 1" 2>&1 || osascript -e "tell application \"System Events\" to tell process \"Venus\" to click button \"$1\" of window 1" 2>&1 || true; sleep 1; }
+type_in() { osascript -e "tell application \"System Events\" to keystroke \"$1\"" || true; sleep 1; }
+osascript -e 'tell application "Venus" to activate' || true; sleep 1
+click Text; type_in "venus orbits closest to the sun"; shot 3-text
+click Time; type_in "3pm Friday Sydney"; shot 4-time
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true; sleep 2; shot 5-dark-time
+click Files; shot 6-dark-files
+# The PDF and DNA tools, run by the app itself, and offered in its list
+"$V" combine "$D/look.svg" "$D/look.svg" >/dev/null; "$V" combine "$D/look.pdf" "$D/look.svg"; "$V" split "$D/look combined.pdf"
+printf '>x\nATGGCGTGA\n' > "$D/gene.fasta"; "$V" protein "$D/gene.fasta"
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' || true
+open -a /Applications/Venus.app "$D/look combined.pdf"; sleep 3; shot 7-pdf
+osascript -e 'tell application "System Events" to tell process "Venus" to click pop up button 1 of window 1' 2>&1 || true; sleep 1; shot 8-pdf-list
+osascript -e 'tell application "System Events" to key code 53' || true
+kill -0 "$P" || { echo "The app closed while its tabs were used."; exit 1; }
+echo "memory after all that: $(footprint "$P" 2>/dev/null | grep -m1 -iE 'footprint' || true)"
 kill "$P"

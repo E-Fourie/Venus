@@ -33,6 +33,11 @@
         "step",
         "3d",
         "cad",
+        "dna",
+        "rna",
+        "fasta",
+        "genbank",
+        "snapgene",
         "venus"
       ]
     },
@@ -48,6 +53,25 @@
         "scale",
         "pixels",
         "kb",
+        "venus"
+      ]
+    },
+    {
+      "name": "pdf",
+      "title": "PDF Tools",
+      "subtitle": "Venus",
+      "description": "Compress, combine, split, turn, pull out or delete pages in the PDFs selected in Finder.",
+      "mode": "view",
+      "keywords": [
+        "compress",
+        "merge",
+        "combine",
+        "split",
+        "rotate",
+        "extract",
+        "delete",
+        "pages",
+        "smaller",
         "venus"
       ]
     },

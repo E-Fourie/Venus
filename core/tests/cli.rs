@@ -201,10 +201,92 @@ fn mcp() {
     let r: Vec<Value> = o.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(r.len(), 8, "{o}");
     assert_eq!(r[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 7);
     assert!(r[2]["result"]["structuredContent"]["saved"][0].as_str().unwrap().ends_with("t.stl") && d.at("t.stl").exists());
     assert!(r[3]["result"]["isError"] == true);
     assert_eq!(r[4]["result"]["content"][0]["text"], "AB");
     assert!(r[5]["result"]["content"][0]["text"].as_str().unwrap().contains("London: 6:00 am Wed 1 Jul 2026"));
     assert_eq!((&r[6]["error"]["code"], &r[7]["error"]["code"]), (&json!(-32601), &json!(-32700)));
+}
+
+/// Pages of 200x100, each with its own words, link and form box, and a noisy picture they share
+fn pages(d: &Dir, name: &str, n: usize) -> PathBuf {
+    use lopdf::{dictionary, Document, Object, Stream};
+    let mut p = Document::with_version("1.4");
+    let (tree, mut x) = (p.new_object_id(), 7u32);
+    let raw: Vec<u8> = (0..600 * 600 * 3).map(|i| { x = x.wrapping_mul(1664525).wrapping_add(1013904223); (i / 7200) as u8 / 2 + (x >> 28) as u8 }).collect();
+    let picture = p.add_object(Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 600, "Height" => 600, "BitsPerComponent" => 8, "ColorSpace" => "DeviceRGB" }, raw));
+    let font = p.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+    let kids: Vec<Object> = (1..=n).map(|i| {
+        let words = p.add_object(Stream::new(dictionary! {}, format!("q 100 0 0 100 0 0 cm /P Do Q BT /F 12 Tf 110 50 Td (Page {i} of {name}) Tj ET").into_bytes()));
+        let link = p.add_object(dictionary! { "Type" => "Annot", "Subtype" => "Link", "Rect" => vec![0.into(), 0.into(), 9.into(), 9.into()], "Contents" => Object::string_literal(format!("NOTE{i}")) });
+        p.add_object(dictionary! { "Type" => "Page", "Parent" => tree, "Contents" => words, "Annots" => vec![link.into()] }).into()
+    }).collect();
+    // Size and fonts are handed down from the group, as many programs write them
+    p.objects.insert(tree, dictionary! { "Type" => "Pages", "Count" => n as i64, "Kids" => kids, "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()], "Resources" => dictionary! { "Font" => dictionary! { "F" => font }, "XObject" => dictionary! { "P" => picture } } }.into());
+    let root = p.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    p.trailer.set("Root", root);
+    p.save(d.at(name)).unwrap();
+    d.at(name)
+}
+/// The page numbers in a PDF, in order
+fn found(p: impl AsRef<Path>) -> Vec<u32> {
+    let d = lopdf::Document::load(p.as_ref()).unwrap();
+    d.get_pages().values().map(|id| { let s = String::from_utf8(d.get_page_content(*id)).unwrap(); s.split("(Page ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap() }).collect()
+}
+#[test]
+fn pdf_tools() {
+    let d = Dir::new("pdf");
+    let a = pages(&d, "a.pdf", 12);
+    let before = fs::read(&a).unwrap();
+    let out = ok(&[&"extract", &a, &"2-3,", &"12"]);
+    assert!(out.ends_with("a pages 2-3, 12.pdf"), "{out}");
+    assert_eq!(found(&out), [2, 3, 12]);
+    let left = format!("{:?}", lopdf::Document::load(&out).unwrap().objects);
+    assert!(left.contains("NOTE2") && !left.contains("NOTE1\"") && !left.contains("NOTE4") && left.contains("MediaBox"), "nothing from the other pages stays");
+    assert_eq!(found(ok(&[&"delete", &a, &"2-11"])), [1, 12]);
+    assert_eq!(ok(&[&"split", &a]).lines().map(|f| found(f)[0]).collect::<Vec<_>>(), (1..=12).collect::<Vec<_>>());
+    assert_eq!(ok(&[&"split", &a, &"1-2, 9-"]).lines().map(found).collect::<Vec<_>>(), [vec![1, 2], vec![9, 10, 11, 12]]);
+    let turned = lopdf::Document::load(ok(&[&"rotate", &a, &"left", &"2"])).unwrap();
+    assert_eq!(turned.get_pages().values().map(|p| turned.get_dictionary(*p).unwrap().get(b"Rotate").and_then(|r| r.as_i64()).unwrap_or(0)).take(3).collect::<Vec<_>>(), [0, 270, 0]);
+    let b = pages(&d, "b.pdf", 2);
+    assert_eq!(found(ok(&[&"combine", &b, &a])), [1, 2].into_iter().chain(1..=12).collect::<Vec<_>>());
+    let small = PathBuf::from(ok(&[&"compress", &a]));
+    println!("compressed: {} to {}", before.len(), size(&small));
+    assert!(size(&small) * 5 < before.len() as u64 && found(&small).len() == 12);
+    let tight = PathBuf::from(ok(&[&"compress", &a, &"--size", &"4kb"]));
+    assert!(size(&tight) <= 4_000 && size(&tight) < size(&small));
+    for (args, why) in [(["delete", "1-"], "every page"), (["extract", "13"], "has 12"), (["compress", "9mb"], "already under")] { let e = fails(&[&args[0], &a, &args[1]]); assert!(e.contains(why), "{e}") }
+    assert_eq!(fs::read(&a).unwrap(), before);
+    if helper("venus-image").is_some() && cfg!(target_os = "macos") {
+        // As macOS sees it: the picture on the left still looks the same after compressing
+        let look_at = |f: &Path| look(&d, Path::new(ok(&[&f, &"--to", &"png"]).lines().next().unwrap()));
+        let (x, y) = (look_at(&a), look_at(&small));
+        for (u, v) in [(0.1, 0.1), (0.4, 0.5), (0.1, 0.9)] { assert!(x.at(u, v).iter().zip(y.at(u, v)).all(|(a, b)| a.abs_diff(*b) <= 32)) }
+        let mixed = ok(&[&"combine", &a, &art(&d)]);
+        assert_eq!(help(&[&"pages", &mixed]), "13");
+    }
+}
+
+#[test]
+fn sequences() {
+    let d = Dir::new("dna");
+    // A small SnapGene file: a cookie, a circular sequence, and one feature on the other strand
+    let xml = br##"<?xml version="1.0"?><Features><Feature name="my gene" directionality="2" type="CDS"><Segment range="4-12" color="#fff"/><Q name="note"><V text="&lt;html&gt;a &lt;b&gt;bold&lt;/b&gt; note"/></Q></Feature></Features>"##;
+    let mut b = vec![];
+    for (kind, data) in [(9u8, &b"SnapGene\0\x01\0\x0f\0\x13"[..]), (0, b"\x03TTTCTACGCCATGGG"), (10, xml)] { b.push(kind); b.extend((data.len() as u32).to_be_bytes()); b.extend(data) }
+    let p = d.at("pUC my.dna");
+    fs::write(&p, b).unwrap();
+    let text = |f: String| fs::read_to_string(f).unwrap();
+    assert_eq!(text(ok(&[&p, &"--to", &"fasta"])), ">pUC my\nTTTCTACGCCATGGG\n");
+    let gb = ok(&[&p, &"--to", &"gb"]);
+    let t = text(gb.clone());
+    assert!(t.contains("circular") && t.contains("complement(4..12)") && t.contains("/label=\"my gene\"") && t.contains("/note=\"a bold note\"") && t.contains("        1 tttctacgcc atggg\n//"), "{t}");
+    assert_eq!(text(ok(&[&"protein", &gb])), ">pUC my protein\nMA\n");
+    assert_eq!(text(ok(&[&"revcomp", &p])), ">pUC my reverse complement\nCCCATGGCGTAGAAA\n");
+    assert!(text(ok(&[&gb, &"--to", &"gff"])).lines().any(|l| l.starts_with("pUC my\tVenus\tCDS\t4\t12\t.\t-\t0\t") || l.starts_with("pUC%20my\tVenus\tCDS\t4\t12\t.\t-\t0\t")));
+    fs::write(d.at("two.fasta"), ">one first\nACG\nT\n>two\nGGTT\n").unwrap();
+    assert_eq!(text(ok(&[&"rna", &d.at("two.fasta")])), ">one first\nACGU\n>two\nGGUU\n");
+    fs::write(d.at("bad.dna"), "nonsense!").unwrap();
+    assert!(fails(&[&d.at("bad.dna"), &"--to", &"fa"]).contains("isn't a sequence file") && !d.at("bad.fa").exists());
 }

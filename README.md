@@ -2,7 +2,8 @@
 
 # Venus
 
-Converts almost anything on a Mac: images, documents, 3D and CAD models, image sizes, text case and time zones. Use it
+Converts almost anything on a Mac: images, documents, 3D and CAD models, image sizes, text case and time zones. It also
+compresses, combines and splits PDFs, and converts DNA files. Use it
 as an app, from [Raycast](https://raycast.com), in a terminal, or from an assistant such as Claude.
 
 ## Install
@@ -25,15 +26,25 @@ once, then allow it in System Settings → Privacy & Security.
 | --- | --- |
 | Images (JPG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, SVG, PSD, camera raw, icons) | JPG, PNG, PDF, WebP, HEIC, AVIF, TIFF, GIF, BMP |
 | Any image, to a size | A percentage, pixels, or a file size such as 500 KB |
-| Several images | One PDF |
+| Several PDFs and images | One PDF |
 | PDF | JPG or PNG, one per page |
+| PDF, still a PDF | Compressed (to a size such as 2 MB if you like), split, turned, or with pages pulled out or deleted |
 | Word and other documents, slides, sheets | PDF |
 | 3D and CAD (STL, OBJ, 3MF, STEP, IGES, BREP, GLB, glTF, PLY, OFF) | STL, 3MF, STEP, OBJ, IGES, DXF, GLB, PLY, BREP, OFF |
+| DNA, RNA and protein (SnapGene `.dna`, GenBank, EMBL, FASTA, FASTQ, Sanger `.ab1`, also gzipped) | FASTA `.fa`, GenBank, GFF3, CSV, FASTQ, the reverse complement, RNA, DNA, protein |
 | Text | UPPERCASE, lowercase, Title Case, Sentence case, camelCase, PascalCase, snake_case, CONSTANT_CASE, kebab-case and more |
 | A time | The same time anywhere, allowing for daylight saving |
 
 Copies are saved next to the original with the same name. If that name is taken it becomes `name 2.jpg`; nothing is ever
 replaced, and originals aren't touched. Everything happens on your Mac.
+
+**PDFs.** Compressing makes the pictures lighter and leaves text and drawings sharp, so a PDF that's only text may not get
+much smaller. Deleted pages are really gone from the copy, along with their links, notes and form answers. Combining
+keeps links and forms but not the table of contents. PDFs that need a password to open can't be used.
+
+**DNA.** In a FASTA file with one sequence, the header is the file's name. Files with several keep each one's own name.
+GenBank copies keep the features but not references or organism details. Protein uses the genes marked in the file, or
+the whole sequence from its first base if none are, with the standard genetic code.
 
 **CAD.** STEP, IGES and BREP keep their true curves when converted to each other. Models made of triangles, like STL,
 can become STEP too, but stay made of flat facets, because the original curves aren't in the file. Files without units,
@@ -50,6 +61,7 @@ a folder: allow both. They work from a copy, so documents you have open aren't t
 | --- | --- |
 | Convert File | Lists everything the files selected in Finder can become |
 | Resize Image | Pick or type a size: `50%`, `1200`, `1200x800`, `500 KB` |
+| PDF Tools | Compress, combine, split, turn, pull out or delete pages |
 | Change Case | Every style of the text you've selected or copied; Enter pastes it |
 | Convert Time | Type `3pm Friday Sydney to London` |
 | Convert to PDF / JPG / PNG | One step |
@@ -62,6 +74,11 @@ Choose **Venus → Add the "venus" Command** in the app, then:
 venus photo.heic --to jpg
 venus part.step --to stl
 venus resize photo.jpg 500kb
+venus compress report.pdf --size 2mb
+venus combine cover.pdf scan.jpg report.pdf
+venus extract report.pdf 1-3,5
+venus plasmid.dna --to fa
+venus revcomp plasmid.gb
 venus case snake "Some Text"
 venus time "3pm Friday Sydney to London"
 venus --help
@@ -76,7 +93,8 @@ For Claude Desktop and others, choose **Venus → Copy MCP Settings** in the app
 ## Working on it
 
 - `core/`: the app, command line and MCP server, one Rust program. `cargo test` runs anywhere.
-- `helpers/image.swift`: images and PDFs, using what's built into macOS
+- `core/src/pdf.rs`: the PDF tools; `core/src/dna.rs`: sequences
+- `helpers/image.swift`: images, and PDFs to and from images, using what's built into macOS
 - `helpers/cad.cpp`: STEP, IGES and BREP, using [OpenCascade](https://dev.opencascade.org) (LGPL 2.1 with its exception)
 - `raycast/`: the Raycast extension, which asks the app to do everything
 - `mac/app.sh`: builds the app and disk image on a Mac. The first time takes a while, for OpenCascade.
