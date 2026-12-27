@@ -18,8 +18,8 @@ on run argv
   tell application "NAME"
     set d to missing value
     repeat 240 times
-      repeat with x in (get ITEMS)
-        if (name of x) starts with stem then set d to contents of x
+      repeat with openDoc in (get ITEMS)
+        if (name of openDoc) starts with stem then set d to contents of openDoc
       end repeat
       if d is not missing value then exit repeat
       delay 0.25
@@ -37,9 +37,9 @@ on run argv
         set oops to m
       end try
     end repeat
-    repeat with x in (get ITEMS)
-      if (name of x) starts with stem then
-        close x saving no
+    repeat with openDoc in (get ITEMS)
+      if (name of openDoc) starts with stem then
+        close openDoc saving no
         exit repeat
       end if
     end repeat
