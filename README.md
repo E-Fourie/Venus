@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="96" alt="">
+
 # Venus
 
 Convert the files you've selected in Finder, from [Raycast](https://raycast.com). Images to any image type, documents,

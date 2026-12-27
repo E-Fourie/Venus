@@ -5,6 +5,9 @@ import { run } from "./lib/convert";
 import { env, hand, selection } from "./lib/finder";
 import { Format, FORMATS, kindOf, targets } from "./lib/targets";
 
+/** Venus rose, lighter on dark so it stays readable. */
+const tintColor = { light: "#CF2F62", dark: "#FF9A6B" };
+const tinted = (source: Icon) => ({ source, tintColor });
 const ICON: Partial<Record<Format, Icon>> = { pdf: Icon.Document };
 
 export default function Convert() {
@@ -29,7 +32,7 @@ export default function Convert() {
     <List isLoading={isLoading} searchBarPlaceholder={data ? `Convert ${what} to…` : "Convert to…"}>
       {error ? (
         <List.EmptyView
-          icon={Icon.Finder}
+          icon={tinted(Icon.Finder)}
           title="Nothing to convert"
           description={error.message}
           actions={
@@ -49,7 +52,7 @@ export default function Convert() {
                 title={f.name}
                 subtitle={pages ? "One image per page" : f.note}
                 keywords={f.id === "jpg" ? ["jpeg"] : undefined}
-                icon={ICON[f.id] ?? Icon.Image}
+                icon={tinted(ICON[f.id] ?? Icon.Image)}
                 accessories={o.files.length < files.length ? [{ text: `${o.files.length} of ${files.length} files` }] : []}
                 actions={
                   <ActionPanel>
@@ -64,7 +67,7 @@ export default function Convert() {
               title="One PDF"
               subtitle={`All ${images.length} images, one per page, in name order`}
               keywords={["combine", "merge", "pdf"]}
-              icon={Icon.PlusTopRightSquare}
+              icon={tinted(Icon.PlusTopRightSquare)}
               actions={
                 <ActionPanel>
                   <Action title="Combine into One PDF" icon={Icon.ArrowRight} onAction={() => go(images, "combined")} />
