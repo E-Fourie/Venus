@@ -228,9 +228,11 @@ define_class!(
         }
     }
 );
+/// One line of text, cut short with "…" if it doesn't fit
 fn write(s: &str, r: NSRect, weight: NSFontWeight, c: Paint) {
-    let (font, colour) = (NSFont::systemFontOfSize_weight(13.5, weight), paint(c));
-    let looks: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> = NSDictionary::from_slices(unsafe { &[NSFontAttributeName, NSForegroundColorAttributeName] }, &[font.as_ref(), colour.as_ref()]);
+    let (font, colour, para) = (NSFont::systemFontOfSize_weight(13.5, weight), paint(c), NSMutableParagraphStyle::new());
+    para.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let looks: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> = NSDictionary::from_slices(unsafe { &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] }, &[font.as_ref(), colour.as_ref(), para.as_ref()]);
     unsafe { ns(s).drawInRect_withAttributes(r, Some(&looks)) }
 }
 impl List {
@@ -254,6 +256,13 @@ define_class!(
     #[name = "VenusDrop"]
     struct Drop;
     impl Drop {
+        /// The system would run a long name under the arrow
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            let (d, b) = (is_dark(&self.effectiveAppearance()) as usize, self.bounds());
+            let c = if self.isEnabled() { INK[d] } else { DIM[d] };
+            if let Some(t) = self.titleOfSelectedItem() { write(&t.to_string(), rect(7., 5.5, b.size.width - 40., 18.), unsafe { NSFontWeightMedium }, c) }
+        }
         #[unsafe(method(mouseDown:))]
         fn pressed(&self, _: &NSEvent) { self.open() }
         #[unsafe(method(keyDown:))]
@@ -676,7 +685,7 @@ impl App {
         drop.addSubview(&icon);
         let title = label("Drop files here", rect(16., 116., IN - 32., 22.), 17., INK);
         title.setFont(Some(&NSFont::systemFontOfSize_weight(17., unsafe { NSFontWeightSemibold })));
-        let note = label("or click to choose. Images, documents, PDFs, DNA and 3D models.", rect(16., 142., IN - 32., 18.), 12.5, DIM);
+        let note = label("or click to choose: images, documents, PDFs, DNA, 3D models", rect(16., 142., IN - 32., 18.), 12.5, DIM);
         for l in [&title, &note] { l.setAlignment(NSTextAlignment::Center); l.setMaximumNumberOfLines(1); l.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle); drop.addSubview(l) }
         v.addSubview(&drop);
         let to = popup(&row(v, 292., "Do this").0);
