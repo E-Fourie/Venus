@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Venus</string>
+  <key>CFBundleIdentifier</key><string>io.github.e-fourie.venus</string>
+  <key>CFBundleExecutable</key><string>Venus</string>
+  <key>CFBundleIconFile</key><string>Venus</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>VERSION</string>
+  <key>CFBundleVersion</key><string>VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppleEventsUsageDescription</key><string>Venus asks Word, PowerPoint, Excel, Pages, Keynote or Numbers to save your documents as PDFs.</string>
+  <!-- Lets files be dropped on the icon and offered in Open With, without becoming the usual app for any of them -->
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>Files Venus can convert</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>CFBundleTypeExtensions</key>
+    <array><string>jpg</string><string>jpeg</string><string>png</string><string>webp</string><string>heic</string><string>heif</string><string>avif</string><string>tif</string><string>tiff</string><string>gif</string><string>bmp</string><string>svg</string><string>psd</string><string>ico</string><string>icns</string><string>jp2</string><string>dng</string><string>cr2</string><string>cr3</string><string>nef</string><string>arw</string><string>raf</string><string>pdf</string><string>docx</string><string>doc</string><string>rtf</string><string>odt</string><string>txt</string><string>html</string><string>htm</string><string>pages</string><string>pptx</string><string>ppt</string><string>key</string><string>odp</string><string>xlsx</string><string>xls</string><string>csv</string><string>numbers</string><string>ods</string><string>stl</string><string>obj</string><string>3mf</string><string>step</string><string>stp</string><string>iges</string><string>igs</string><string>brep</string><string>brp</string><string>glb</string><string>gltf</string><string>ply</string><string>off</string></array>
+  </dict></array>
+</dict>
+</plist>

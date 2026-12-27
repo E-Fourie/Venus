@@ -1,5 +1,5 @@
 // What macOS itself can convert: images in and out, PDFs to images, images to a PDF, and simple text to a PDF.
-// Built by install.sh into assets/convert-helper. Prints a result on stdout; errors go to stderr with exit 1.
+// A program of its own (venus-image) so its memory goes when it's done. Prints a result on stdout; errors go to stderr with exit 1.
 import AppKit
 import ImageIO
 import PDFKit
@@ -11,7 +11,7 @@ let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 func url(_ path: String) -> URL { URL(fileURLWithPath: path) }
 
 /// The picture, the right way up (photos often store "rotate me" rather than rotated pixels).
-func load(_ path: String) throws -> CGImage {
+func load(_ path: String, longest: Int = 1024) throws -> CGImage {
   if let src = CGImageSourceCreateWithURL(url(path) as CFURL, nil), CGImageSourceGetCount(src) > 0 {
     // An icon holds several sizes: take the largest.
     var best = CGImageSourceGetPrimaryImageIndex(src), width = 0
@@ -34,9 +34,9 @@ func load(_ path: String) throws -> CGImage {
     }
     if let image = CGImageSourceCreateImageAtIndex(src, best, nil) { return image }
   }
-  // SVG: drawn at twice its size, and at least 1024 pixels across, so it stays sharp.
+  // SVG: drawn at twice its size, and at least as large as it's wanted, so it stays sharp.
   if let image = NSImage(contentsOf: url(path)), image.size.width > 0, image.size.height > 0 {
-    let scale = max(2, 1024 / max(image.size.width, image.size.height))
+    let scale = max(2, Double(longest) / max(image.size.width, image.size.height))
     let w = Int((image.size.width * scale).rounded()), h = Int((image.size.height * scale).rounded())
     let ctx = try canvas(w, h, alpha: true)
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
@@ -52,6 +52,28 @@ func canvas(_ w: Int, _ h: Int, alpha: Bool) throws -> CGContext {
   else { throw Failure("This image is too large.") }
   ctx.interpolationQuality = .high
   return ctx
+}
+
+/// At another size, or as it is.
+func resize(_ image: CGImage, _ w: Int, _ h: Int) throws -> CGImage {
+  if image.width == w && image.height == h { return image }
+  // Kept in its own colours when it can be: a phone's photos have more than sRGB does
+  let own = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? sRGB
+  let info = hasAlpha(image) ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
+  var ctx = try CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: own, bitmapInfo: info) ?? canvas(w, h, alpha: hasAlpha(image))
+  ctx.interpolationQuality = .high
+  // Halving first keeps fine detail from turning to noise when it's made much smaller
+  var from = image
+  while from.width >= w * 4 && from.height >= h * 4 {
+    let half = try canvas(from.width / 2, from.height / 2, alpha: hasAlpha(image))
+    half.draw(from, in: CGRect(x: 0, y: 0, width: from.width / 2, height: from.height / 2))
+    guard let next = half.makeImage() else { break }
+    from = next
+    ctx = try canvas(w, h, alpha: hasAlpha(image))
+  }
+  ctx.draw(from, in: CGRect(x: 0, y: 0, width: w, height: h))
+  guard let out = ctx.makeImage() else { throw Failure("Couldn't resize this image.") }
+  return out
 }
 
 func hasAlpha(_ image: CGImage) -> Bool { ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) }
@@ -101,16 +123,27 @@ func pdf(_ path: String) throws -> PDFDocument {
   return doc
 }
 
+func size(_ w: String, _ h: String) throws -> (Int, Int) {
+  guard let w = Int(w), let h = Int(h), w > 0, h > 0, w <= 30000, h <= 30000 else { throw Failure("That isn't a size.") }
+  return (w, h)
+}
+
 func main(_ a: [String]) throws {
   switch a.first {
   case "formats": // the image types this Mac can save
     print(types.filter { writable.contains($0.value) }.keys.sorted().joined(separator: " "))
 
-  case "image" where a.count == 4: // in, out, quality
-    try save(load(a[1]), a[2], (Double(a[3]) ?? 90) / 100)
+  case "size" where a.count == 2: // prints "width height", the right way up
+    let image = try load(a[1])
+    print("\(image.width) \(image.height)")
 
-  case "rgba" where a.count == 3: // in, out: raw pixels for the WebP encoder; prints "width height"
-    let image = try load(a[1]), w = image.width, h = image.height
+  case "image" where a.count == 6: // in, out, quality, width, height
+    let (w, h) = try size(a[4], a[5])
+    try save(resize(load(a[1], longest: max(w, h)), w, h), a[2], (Double(a[3]) ?? 90) / 100)
+
+  case "rgba" where a.count == 5: // in, out, width, height: raw pixels for the WebP encoder
+    let (w, h) = try size(a[3], a[4])
+    let image = try resize(load(a[1], longest: max(w, h)), w, h)
     let ctx = try canvas(w, h, alpha: true)
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
     guard let base = ctx.data else { throw Failure("This image is too large.") }
@@ -122,7 +155,6 @@ func main(_ a: [String]) throws {
       }
     }
     try Data(bytesNoCopy: base, count: w * h * 4, deallocator: .none).write(to: url(a[2]))
-    print("\(w) \(h)")
 
   case "pages" where a.count == 2:
     print(try pdf(a[1]).pageCount)

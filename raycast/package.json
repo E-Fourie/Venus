@@ -1,0 +1,160 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "venus",
+  "title": "Venus",
+  "description": "Convert files, images, 3D models, text and times. Uses the Venus app.",
+  "icon": "icon.png",
+  "author": "local",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Productivity",
+    "Media"
+  ],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "convert",
+      "title": "Convert File",
+      "subtitle": "Venus",
+      "description": "Pick a type to convert the files selected in Finder to.",
+      "mode": "view",
+      "keywords": [
+        "image",
+        "photo",
+        "pdf",
+        "word",
+        "heic",
+        "webp",
+        "change",
+        "format",
+        "stl",
+        "step",
+        "3d",
+        "cad",
+        "venus"
+      ]
+    },
+    {
+      "name": "resize",
+      "title": "Resize Image",
+      "subtitle": "Venus",
+      "description": "Make the images selected in Finder smaller or larger: by percentage, pixels or file size.",
+      "mode": "view",
+      "keywords": [
+        "compress",
+        "smaller",
+        "scale",
+        "pixels",
+        "kb",
+        "venus"
+      ]
+    },
+    {
+      "name": "case",
+      "title": "Change Case",
+      "subtitle": "Venus",
+      "description": "UPPERCASE, Title Case, camelCase, snake_case and more, for the text you have selected or copied.",
+      "mode": "view",
+      "keywords": [
+        "uppercase",
+        "lowercase",
+        "camel",
+        "snake",
+        "kebab",
+        "title",
+        "text",
+        "venus"
+      ]
+    },
+    {
+      "name": "time",
+      "title": "Convert Time",
+      "subtitle": "Venus",
+      "description": "See a time in other places. Type it as you would say it.",
+      "mode": "view",
+      "keywords": [
+        "timezone",
+        "time zone",
+        "clock",
+        "world",
+        "date",
+        "venus"
+      ]
+    },
+    {
+      "name": "to-pdf",
+      "title": "Convert to PDF",
+      "subtitle": "Venus",
+      "description": "Save a PDF copy of each selected file.",
+      "mode": "no-view",
+      "keywords": [
+        "word",
+        "docx",
+        "powerpoint",
+        "excel"
+      ]
+    },
+    {
+      "name": "to-jpg",
+      "title": "Convert to JPG",
+      "subtitle": "Venus",
+      "description": "Save a JPG copy of each selected image, or of each page of a PDF.",
+      "mode": "no-view",
+      "keywords": [
+        "jpeg",
+        "heic",
+        "image"
+      ]
+    },
+    {
+      "name": "to-png",
+      "title": "Convert to PNG",
+      "subtitle": "Venus",
+      "description": "Save a PNG copy of each selected image, or of each page of a PDF.",
+      "mode": "no-view",
+      "keywords": [
+        "image"
+      ]
+    }
+  ],
+  "preferences": [
+    {
+      "name": "quality",
+      "type": "dropdown",
+      "required": false,
+      "title": "Image quality",
+      "description": "For JPG, WebP, HEIC and AVIF.",
+      "default": "90",
+      "data": [
+        {
+          "title": "Best (larger files)",
+          "value": "97"
+        },
+        {
+          "title": "High",
+          "value": "90"
+        },
+        {
+          "title": "Smaller files",
+          "value": "75"
+        }
+      ]
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.15.1",
+    "@raycast/utils": "^2.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist -o ../build/raycast",
+    "dev": "ray develop",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -2,48 +2,84 @@
 
 # Venus
 
-Convert the files you've selected in Finder, from [Raycast](https://raycast.com). Images to any image type, documents,
-slides and sheets to PDF, and PDFs to images. The copy is saved next to the original.
+Converts almost anything on a Mac: images, documents, 3D and CAD models, image sizes, text case and time zones. Use it
+as an app, from [Raycast](https://raycast.com), in a terminal, or from an assistant such as Claude.
 
 ## Install
 
-Needs a Mac with Raycast, Node.js 22+ (`brew install node`) and Apple's command line tools (`xcode-select --install`).
+Needs a Mac with Apple silicon (M1 or newer) and macOS 12 or newer. Paste this into Terminal:
 
 ```bash
-git clone https://github.com/E-Fourie/Venus.git
-cd Venus
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/E-Fourie/Venus/main/install.sh | bash
 ```
 
-Press Ctrl-C when it says it's ready; it stays installed, as **Convert Files**. To update, `git pull` and run it again.
+If you have Raycast, Venus adds itself there. To update, run the same line again; the Raycast part updates with it.
 
-## Use it
+You can also download [Venus.dmg](https://github.com/E-Fourie/Venus/releases/latest) and drag Venus to Applications.
+macOS will then say it can't check who made it, because it isn't signed with a paid Apple developer account. Open it
+once, then allow it in System Settings → Privacy & Security.
 
-Click one or more files in Finder, then open Raycast.
-
-| Command | What it does |
-| --- | --- |
-| Convert File | Lists every type the selection can become; pick one. Several images can also become **One PDF**. |
-| Convert to PDF / JPG / PNG | The same in one step. |
+## What it converts
 
 | From | To |
 | --- | --- |
 | Images (JPG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, SVG, PSD, camera raw, icons) | JPG, PNG, PDF, WebP, HEIC, AVIF, TIFF, GIF, BMP |
-| Word and other documents (docx, doc, rtf, odt, txt, html, Pages) | PDF |
-| Slides (pptx, ppt, Keynote) and sheets (xlsx, xls, csv, Numbers) | PDF |
-| PDF | JPG or PNG, one per page at 200 dpi |
+| Any image, to a size | A percentage, pixels, or a file size such as 500 KB |
+| Several images | One PDF |
+| PDF | JPG or PNG, one per page |
+| Word and other documents, slides, sheets | PDF |
+| 3D and CAD (STL, OBJ, 3MF, STEP, IGES, BREP, GLB, glTF, PLY, OFF) | STL, 3MF, STEP, OBJ, IGES, DXF, GLB, PLY, BREP, OFF |
+| Text | UPPERCASE, lowercase, Title Case, Sentence case, camelCase, PascalCase, snake_case, CONSTANT_CASE, kebab-case and more |
+| A time | The same time anywhere, allowing for daylight saving |
 
-The copy is saved next to the original with the same name. If that name is taken it becomes `name 2.jpg`; nothing is
-ever replaced, and the original isn't touched. Everything happens on your Mac.
+Copies are saved next to the original with the same name. If that name is taken it becomes `name 2.jpg`; nothing is ever
+replaced, and originals aren't touched. Everything happens on your Mac.
 
-Documents go through Word, PowerPoint or Excel when you have them, otherwise Pages, Keynote or Numbers, otherwise
-LibreOffice. **The first time, macOS asks whether Raycast may control that app, and the app may ask for access to a
-folder: allow both.** Office documents are converted from a copy, so ones you have open aren't touched.
+**CAD.** STEP, IGES and BREP keep their true curves when converted to each other. Models made of triangles, like STL,
+can become STEP too, but stay made of flat facets, because the original curves aren't in the file. Files without units,
+like STL and OBJ, are taken to be in millimetres. SolidWorks, Fusion and DWG files are private formats: export STEP or
+DXF from the program first.
+
+**Documents** go through Word, PowerPoint or Excel when you have them, otherwise Pages, Keynote or Numbers, otherwise
+LibreOffice. The first time, macOS asks whether Venus (or Raycast) may control that app, and the app may ask for access to
+a folder: allow both. They work from a copy, so documents you have open aren't touched.
+
+## In Raycast
+
+| Command | What it does |
+| --- | --- |
+| Convert File | Lists everything the files selected in Finder can become |
+| Resize Image | Pick or type a size: `50%`, `1200`, `1200x800`, `500 KB` |
+| Change Case | Every style of the text you've selected or copied; Enter pastes it |
+| Convert Time | Type `3pm Friday Sydney to London` |
+| Convert to PDF / JPG / PNG | One step |
+
+## In a terminal
+
+Choose **Venus → Add the "venus" Command** in the app, then:
+
+```bash
+venus photo.heic --to jpg
+venus part.step --to stl
+venus resize photo.jpg 500kb
+venus case snake "Some Text"
+venus time "3pm Friday Sydney to London"
+venus --help
+```
+
+## With Claude
+
+For Claude Code: `claude mcp add venus -- /Applications/Venus.app/Contents/MacOS/Venus mcp`
+
+For Claude Desktop and others, choose **Venus → Copy MCP Settings** in the app and paste it into their MCP settings.
 
 ## Working on it
 
-`npm run dev` reloads it in Raycast as you edit. `npm run selftest` tries every conversion on your Mac.
+- `core/`: the app, command line and MCP server, one Rust program. `cargo test` runs anywhere.
+- `helpers/image.swift`: images and PDFs, using what's built into macOS
+- `helpers/cad.cpp`: STEP, IGES and BREP, using [OpenCascade](https://dev.opencascade.org) (LGPL 2.1 with its exception)
+- `raycast/`: the Raycast extension, which asks the app to do everything
+- `mac/app.sh`: builds the app and disk image on a Mac. The first time takes a while, for OpenCascade.
 
-- `helper/convert.swift`: images and PDFs, using what's built into macOS
-- `src/lib/office.ts`: documents, slides and sheets, through the apps you have
-- `src/lib/targets.ts`: what each type can become, and the names of the copies
+The helpers start when there's something to convert and stop when it's done, so nothing stays in memory. A new version in
+`core/Cargo.toml` on `main` is built, tried on a Mac and released by GitHub Actions.

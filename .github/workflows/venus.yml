@@ -1,0 +1,64 @@
+name: Venus
+# Tests everything, builds the Mac app, tries every conversion on a real Mac, and releases it when the version is new.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch: # or by hand, from the Actions tab
+    inputs:
+      mac: { description: 'Which GitHub Mac', default: macos-latest }
+permissions: { contents: read }
+concurrency: { group: venus, cancel-in-progress: true }
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd core && cargo test --locked
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd raycast && npm ci --no-audit --no-fund && npm run build
+  mac:
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-darwin
+      - id: occt
+        uses: actions/cache/restore@v4
+        with: { path: build/occt, key: "occt-${{ runner.arch }}-${{ hashFiles('mac/occt.sh') }}" }
+      - run: mac/occt.sh
+      - if: steps.occt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: build/occt, key: "occt-${{ runner.arch }}-${{ hashFiles('mac/occt.sh') }}" }
+      - run: mac/app.sh
+      - name: Every conversion, with the helpers from the app
+        run: cd core && VENUS_HELPERS="$PWD/../build/Venus.app/Contents/Helpers" cargo test --locked -- --nocapture
+      - name: The app from the disk image opens, and what it uses
+        run: mac/try.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: venus
+          path: |
+            build/Venus.dmg
+            build/shots
+          if-no-files-found: ignore
+  release:
+    needs: [quick, mac]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: venus, path: out }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V="v$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)"
+          if gh release view "$V" >/dev/null 2>&1; then echo "$V is already out"; exit 0; fi
+          cd out && sha256sum Venus.dmg > Venus.dmg.sha256
+          gh release create "$V" Venus.dmg Venus.dmg.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Venus ${V#v}" --notes "Install or update with the line in the README. For Macs with Apple silicon, macOS 12 or newer."
