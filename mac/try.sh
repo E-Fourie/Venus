@@ -40,3 +40,12 @@ osascript -e 'tell application "System Events" to key code 53' || true
 kill -0 "$P" || { echo "The app closed while its tabs were used."; exit 1; }
 echo "memory after all that: $(footprint "$P" 2>/dev/null | grep -m1 -iE 'footprint' || true)"
 kill "$P"
+# How long real work takes, and the memory it needs
+sysctl -n hw.ncpu machdep.cpu.brand_string
+timed() { echo "== $*"; /usr/bin/time -l "$V" "$@" 2>&1 >/dev/null | grep -E " real|maximum resident" || true; }
+awk 'BEGIN { srand(1); for (i = 0; i < 300000; i++) { s = ""; for (j = 0; j < 15; j++) s = s substr("ACGTTGCAACGGTCATTGCA", int(rand() * 11) + 1, 10); print "@r" i "\n" s "\n+\n" s } }' > "$D/reads.fastq"
+screencapture -x "$D/photo.png"; "$V" "$D/photo.png" --to jpg --size 3000 >/dev/null
+for i in 1 2 3 4 5 6 7 8; do cp "$D/photo 3000x"*.jpg "$D/p$i.jpg"; done; "$V" combine "$D"/p?.jpg >/dev/null
+timed "$D/photo.png" --to jpg; timed "$D/photo.png" --to webp; timed compress "$D/p1.pdf"; timed split "$D/p1.pdf"; timed "$D/reads.fastq" --to fa; timed "$D/part.step" --to stl
+# The pictures again, small, in the log, for anyone who can only read that
+for f in build/shots/*.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "$D/s.jpg" >/dev/null && echo "SHOT $(basename "$f" .png) $(base64 -i "$D/s.jpg" | tr -d '\n')"; done || true

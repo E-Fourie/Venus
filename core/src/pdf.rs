@@ -5,6 +5,7 @@ use crate::types::{free_name, page_names};
 use lopdf::{content::Content, dictionary, Dictionary, Document, Object, ObjectId, SaveOptions, Stream};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act { /// to fit in this many bytes, or a sensible balance
@@ -317,22 +318,28 @@ fn compress(file: &Path, limit: Option<u64>, out: PathBuf, _: &Options) -> Res<V
     // Dots per inch, and quality. The first is hard to tell from the original; the last is for reading on a screen.
     const STEPS: [(f64, u8); 6] = [(220., 82), (150., 72), (120., 62), (96., 52), (72., 42), (50., 32)];
     let shrink = |(dpi, q): (f64, u8)| -> Document {
-        let mut n = d.clone();
-        for id in &pictures {
-            let Ok(Object::Stream(s)) = d.get_object(*id) else { continue };
-            let Some(p) = pixels(&d, s) else { continue }; // one at a time, so memory only ever holds one picture
+        let one = |id: &ObjectId| -> Option<Stream> {
+            let Ok(Object::Stream(s)) = d.get_object(*id) else { return None };
+            let p = pixels(&d, s)?;
             let by = sizes.get(id).filter(|x| x.0 > 0. && x.1 > 0.).map(|x| (dpi / (p.0 as f64 / x.0).min(p.1 as f64 / x.1)).min(1.)).unwrap_or(1.);
             let by = if by > 0.85 { 1. } else { by }; // not worth blurring for
             let to = |x: u32| ((x as f64 * by).round() as u32).max(1);
-            let Some(j) = jpeg(&p, to(p.0), to(p.1), q) else { continue };
-            if j.len() as f64 > s.content.len() as f64 * 0.9 { continue }
+            let j = jpeg(&p, to(p.0), to(p.1), q)?;
+            if j.len() as f64 > s.content.len() as f64 * 0.9 { return None }
             let mut dict = s.dict.clone();
             dict.set("Filter", "DCTDecode");
             dict.remove(b"DecodeParms");
             dict.set("Width", to(p.0) as i64);
             dict.set("Height", to(p.1) as i64);
-            n.objects.insert(*id, Stream::new(dict, j).with_compression(false).into());
-        }
+            Some(Stream::new(dict, j).with_compression(false))
+        };
+        // On every core, each holding one picture at a time, so memory stays low however many pages there are
+        let (next, done) = (AtomicUsize::new(0), Mutex::new(vec![]));
+        std::thread::scope(|t| for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(pictures.len()) {
+            t.spawn(|| while let Some(id) = pictures.get(next.fetch_add(1, Ordering::Relaxed)) { if let Some(s) = one(id) { done.lock().unwrap().push((*id, s)) } });
+        });
+        let mut n = d.clone();
+        for (id, s) in done.into_inner().unwrap() { n.objects.insert(id, s.into()); }
         n
     };
     let mut reached = 0;

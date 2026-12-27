@@ -186,7 +186,7 @@ pub fn convert(file: &Path, to: &str, o: &Options) -> Res<Vec<PathBuf>> {
         }
         k @ (Kind::Doc | Kind::Slides | Kind::Sheet) if to == "pdf" => save(plain(), |t| office::to_pdf(file, k, &t[0])),
         Kind::Model if of == Kind::Model => save(plain(), |t| model(file, to, &t[0])),
-        Kind::Dna if of == Kind::Dna => { let out = plain(); let b = crate::dna::convert(file, to, &out[0])?; save(out, |t| fs::write(&t[0], b).map_err(|e| e.to_string())) }
+        Kind::Dna if of == Kind::Dna => { let out = plain(); let stem = crate::types::stem(&out[0]); save(out, |t| crate::dna::convert(file, to, &stem, &t[0])) }
         _ => Err(no()),
     }
 }

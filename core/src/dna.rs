@@ -3,7 +3,7 @@
 use crate::convert::{save, taken, Options, Res};
 use crate::types::{free_name, stem};
 use std::fmt::Write;
-use std::io::Read;
+use std::io::{BufRead, BufReader, BufWriter, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Default, Debug)]
@@ -22,28 +22,82 @@ pub const ACTS: [(&str, &str, &str, &str); 4] = [
 
 // ---- reading -----------------------------------------------------------------------------------------------------
 const MOST: u64 = 1 << 30;
-pub fn read(file: &Path) -> Res<Vec<Record>> {
-    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let size = std::fs::metadata(file).map_err(|_| format!("{name} isn't there."))?.len();
-    let large = || format!("{name} is too large: Venus can take up to 1 GB of sequence.");
-    if size > MOST { return Err(large()) }
-    let mut b = std::fs::read(file).map_err(|e| format!("Couldn't read {name}: {e}"))?;
-    if b.starts_with(&[0x1f, 0x8b]) {
-        let mut out = vec![];
-        flate2::read::MultiGzDecoder::new(b.as_slice()).take(MOST + 1).read_to_end(&mut out).map_err(|_| format!("{name} is damaged."))?;
-        if out.len() as u64 > MOST { return Err(large()) }
-        b = out;
+fn called(file: &Path) -> String { file.file_name().unwrap_or_default().to_string_lossy().into_owned() }
+/// The file's sequences. FASTA and FASTQ, which can be many gigabytes, are read one sequence at a time.
+fn records(file: &Path) -> Res<Box<dyn Iterator<Item = Res<Record>>>> {
+    let name = called(file);
+    let open = || std::fs::File::open(file).map(|f| BufReader::with_capacity(1 << 18, f)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{name} isn't there.") } else { format!("Couldn't read {name}: {e}") });
+    let damaged = |_| format!("{name} is damaged.");
+    let mut b: Box<dyn BufRead> = Box::new(open()?);
+    if b.fill_buf().map_err(|e| format!("Couldn't read {name}: {e}"))?.starts_with(&[0x1f, 0x8b]) { b = Box::new(BufReader::with_capacity(1 << 18, flate2::bufread::MultiGzDecoder::new(b))) }
+    let start = String::from_utf8_lossy(b.fill_buf().map_err(damaged)?).trim_start_matches('\u{feff}').trim_start().to_string();
+    // Very old Mac files end lines another way, so they're read whole, as everything else is
+    if (start.starts_with('>') || start.starts_with('@')) && start.contains('\n') {
+        return Ok(Box::new(Each { b, line: vec![], ahead: None, scored: start.starts_with('@'), name, over: false }))
     }
+    let mut all = vec![];
+    b.take(MOST + 1).read_to_end(&mut all).map_err(damaged)?;
+    if all.len() as u64 > MOST { return Err(format!("{name} is too large: Venus can take up to 1 GB of this type.")) }
     // By what's inside, as names are often wrong
-    let l = if b.first() == Some(&9) && b.get(5..13) == Some(b"SnapGene") { snapgene(&b).map(|r| vec![r]) } else if b.starts_with(b"ABIF") { trace(&b).map(|r| vec![r]) } else { written(&String::from_utf8_lossy(&b)) };
-    let l = l.map_err(|e| format!("{name} {e}"))?;
-    if l.is_empty() || l.iter().all(|r| r.seq.is_empty()) { return Err(format!("{name} has no sequence in it.")) }
-    Ok(l)
+    let l = if all.first() == Some(&9) && all.get(5..13) == Some(b"SnapGene") { snapgene(&all).map(|r| vec![r]) } else if all.starts_with(b"ABIF") { trace(&all).map(|r| vec![r]) } else { written(&String::from_utf8_lossy(&all)) };
+    Ok(Box::new(l.map_err(|e| format!("{name} {e}"))?.into_iter().map(Ok)))
+}
+/// FASTA or FASTQ, a sequence at a time
+struct Each<B> { b: B, line: Vec<u8>, /// the heading that ended the last one
+    ahead: Option<String>, scored: bool, name: String, over: bool }
+impl<B: BufRead> Each<B> {
+    /// The next line, without its end
+    fn next_line(&mut self) -> Res<Option<std::borrow::Cow<'_, str>>> {
+        self.line.clear();
+        if self.b.read_until(b'\n', &mut self.line).map_err(|_| "is damaged.")? == 0 { return Ok(None) }
+        while matches!(self.line.last(), Some(b'\n' | b'\r')) { self.line.pop(); }
+        Ok(Some(String::from_utf8_lossy(&self.line)))
+    }
+    fn one(&mut self) -> Res<Option<Record>> {
+        let bad = || "is damaged: a read has the wrong number of quality scores.".to_string();
+        let mark = if self.scored { '@' } else { '>' };
+        let head = loop {
+            if let Some(h) = self.ahead.take() { break h }
+            let Some(l) = self.next_line()? else { return Ok(None) };
+            let l = l.trim_start_matches('\u{feff}').trim();
+            if l.is_empty() || l.starts_with(';') { continue }
+            break l.strip_prefix(mark).ok_or_else(|| if mark == '@' { bad() } else { "isn't a FASTA file.".into() })?.to_string();
+        };
+        let (name, about) = heading(&head);
+        let mut r = Record { name, about, ..Default::default() };
+        let scored = self.scored;
+        while let Some(l) = self.next_line()? {
+            if scored && l.starts_with('+') {
+                let mut q = Vec::with_capacity(r.seq.len());
+                // A line of scores can start with @ too, so it's the count that says when they end
+                loop {
+                    let Some(l) = self.next_line()? else { break };
+                    for c in l.trim_end().bytes() { q.push(c.checked_sub(33).filter(|q| *q <= 93).ok_or_else(bad)?) }
+                    if q.len() >= r.seq.len() { break }
+                }
+                if q.len() != r.seq.len() { return Err(bad()) }
+                r.quality = Some(q);
+                return Ok(Some(r));
+            }
+            if !scored { if let Some(h) = l.strip_prefix('>') { let h = h.to_string(); self.ahead = Some(h); return Ok(Some(r)) } if l.starts_with(';') { continue } }
+            letters(&l, &mut r.seq)?;
+        }
+        if scored { Err(bad()) } else { Ok(Some(r)) }
+    }
+}
+impl<B: BufRead> Iterator for Each<B> {
+    type Item = Res<Record>;
+    fn next(&mut self) -> Option<Res<Record>> {
+        if self.over { return None }
+        let r = self.one().map_err(|e| format!("{} {e}", self.name)).transpose();
+        self.over = !matches!(r, Some(Ok(_)));
+        r
+    }
 }
 fn written(t: &str) -> Res<Vec<Record>> {
     let t = t.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let t = t.trim_start();
-    if t.starts_with('>') || t.starts_with(';') { fasta(t) } else if t.starts_with('@') { fastq(t) } else if t.starts_with("ID ") { Ok(annotated(t, true)) } else if t.starts_with("LOCUS") || t.contains("\nLOCUS ") { Ok(annotated(&t[t.find("LOCUS").unwrap_or(0)..], false)) } else {
+    if t.starts_with(['>', ';', '@']) { Each { b: t.as_bytes(), line: vec![], ahead: None, scored: t.starts_with('@'), name: String::new(), over: false }.map(|r| r.map_err(|e| e.trim_start().into())).collect() } else if t.starts_with("ID ") { Ok(annotated(t, true)) } else if t.starts_with("LOCUS") || t.contains("\nLOCUS ") { Ok(annotated(&t[t.find("LOCUS").unwrap_or(0)..], false)) } else {
         // Only letters. DNAStar puts a heading above them, ending in ^^
         let seq = t.rsplit("^^").next().unwrap_or("").chars().filter(|c| !c.is_whitespace() && !c.is_ascii_digit()).collect::<String>();
         if seq.is_empty() || !nucleic(&seq) { return Err("isn't a sequence file Venus knows.".into()) }
@@ -53,30 +107,9 @@ fn written(t: &str) -> Res<Vec<Record>> {
 /// The name, then what it says about it
 fn heading(s: &str) -> (String, String) { let s = s.trim(); let (a, b) = s.split_once(char::is_whitespace).unwrap_or((s, "")); (a.into(), b.trim().into()) }
 fn letters(line: &str, out: &mut String) -> Res<()> {
+    if line.bytes().all(|c| c.is_ascii_alphabetic()) { out.push_str(line); return Ok(()) }
     for c in line.chars().filter(|c| !c.is_whitespace()) { if c.is_ascii_alphabetic() || "*-.".contains(c) { out.push(c) } else { return Err(format!("has something that isn't a sequence in it: \"{c}\".")) } }
     Ok(())
-}
-fn fasta(t: &str) -> Res<Vec<Record>> {
-    let mut l: Vec<Record> = vec![];
-    for line in t.lines() {
-        if let Some(h) = line.strip_prefix('>') { let (name, about) = heading(h); l.push(Record { name, about, ..Default::default() }) } else if line.starts_with(';') { } else if let Some(r) = l.last_mut() { letters(line, &mut r.seq)? } else if !line.trim().is_empty() { return Err("isn't a FASTA file.".into()) }
-    }
-    Ok(l)
-}
-fn fastq(t: &str) -> Res<Vec<Record>> {
-    let bad = || "is damaged: a read has the wrong number of quality scores.".to_string();
-    let (mut l, mut lines) = (vec![], t.lines().peekable());
-    while let Some(h) = lines.next() {
-        if h.trim().is_empty() { continue }
-        let (name, about) = heading(h.strip_prefix('@').ok_or_else(bad)?);
-        let (mut seq, mut q) = (String::new(), vec![]);
-        loop { let s = lines.next().ok_or_else(bad)?; if s.starts_with('+') { break } letters(s, &mut seq)? }
-        // A line of scores can start with @ too, so it's the count that says when they end
-        while q.len() < seq.len() || (seq.is_empty() && lines.peek().is_some_and(|s| s.trim().is_empty())) { let s = lines.next().ok_or_else(bad)?; for c in s.trim_end().bytes() { q.push(c.checked_sub(33).filter(|q| *q <= 93).ok_or_else(bad)?) } if seq.is_empty() { break } }
-        if q.len() != seq.len() { return Err(bad()) }
-        l.push(Record { name, about, seq, quality: Some(q), ..Default::default() });
-    }
-    Ok(l)
 }
 /// GenBank or EMBL. Both write their features the same way.
 fn annotated(t: &str, embl: bool) -> Vec<Record> {
@@ -216,16 +249,31 @@ fn trace(b: &[u8]) -> Res<Record> {
 /// Letters that only stand for amino acids give a protein away.
 fn nucleic(s: &str) -> bool { !s.bytes().any(|c| !c.is_ascii() || b"EFIJLOPQXZ".contains(&c.to_ascii_uppercase())) }
 fn rna(s: &str) -> bool { let has = |x: u8| s.bytes().any(|c| c.eq_ignore_ascii_case(&x)); has(b'U') && !has(b'T') }
-/// One sequence takes the file's name, so the two always agree. Several keep their own.
-fn named(mut l: Vec<Record>, file: &str) -> Vec<Record> {
-    if let [r] = l.as_mut_slice() { r.name = file.into(); return l }
-    for (i, r) in l.iter_mut().enumerate() { if r.name.is_empty() { r.name = format!("{file}_{}", i + 1) } }
-    l
+/// Write each sequence as it's read. One sequence takes the file's name, so the two always agree; several keep their own.
+fn pour(file: &Path, stem: &str, out: &Path, l: impl Iterator<Item = Res<Record>>, head: &str, each: impl Fn(&Record, bool, &mut String) -> Res<()>) -> Res<()> {
+    let fail = |e: std::io::Error| if e.kind() == std::io::ErrorKind::StorageFull { "The disk is full.".to_string() } else { format!("Couldn't save: {e}") };
+    let mut f = BufWriter::with_capacity(1 << 18, std::fs::File::create(out).map_err(fail)?);
+    f.write_all(head.as_bytes()).map_err(fail)?;
+    let (mut l, mut n, mut any, mut text) = (l.peekable(), 0, false, String::new());
+    while let Some(r) = l.next() {
+        let mut r = r?;
+        n += 1;
+        let several = n > 1 || l.peek().is_some();
+        if !several { r.name = stem.into() } else if r.name.is_empty() { r.name = format!("{stem}_{n}") }
+        any |= !r.seq.is_empty();
+        text.clear();
+        each(&r, several, &mut text)?;
+        f.write_all(text.as_bytes()).map_err(fail)?;
+    }
+    if !any { return Err(format!("{} has no sequence in it.", called(file))) }
+    f.flush().map_err(fail)
 }
-fn write_fasta(l: &[Record]) -> String {
-    let mut o = String::with_capacity(l.iter().map(|r| r.seq.len() + r.name.len() + r.about.len() + 4).sum());
-    for r in l { o.push('>'); o += &r.name; if l.len() > 1 && !r.about.is_empty() { o.push(' '); o += &r.about } o.push('\n'); o += &r.seq; o.push('\n') }
-    o
+fn named(r: &mut Record, one: bool, stem: &str, i: usize) { if one { r.name = stem.into() } else if r.name.is_empty() { r.name = format!("{stem}_{}", i + 1) } }
+fn write_fasta(r: &Record, several: bool, o: &mut String) -> Res<()> {
+    o.push('>'); *o += &r.name;
+    if several && !r.about.is_empty() { o.push(' '); *o += &r.about }
+    o.push('\n'); *o += &r.seq; o.push('\n');
+    Ok(())
 }
 /// GenBank lines are 80 wide: cut at a space or comma when there is one.
 fn wrap(first: &str, indent: usize, text: &str, tight: bool, out: &mut String) {
@@ -312,37 +360,40 @@ fn write_gff(l: &[Record]) -> String {
     }
     o
 }
-fn write_csv(l: &[Record]) -> String {
+fn write_csv(r: &Record, _: bool, o: &mut String) -> Res<()> {
     let q = |s: &str| if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.into() };
-    let mut o = String::from("name,description,length,gc_percent,sequence\n");
-    for r in l {
-        let n = |of: &[u8]| r.seq.bytes().filter(|c| of.contains(&c.to_ascii_uppercase())).count();
-        let (gc, all) = (n(b"GCS"), n(b"ACGTUSW"));
-        let gc = if all > 0 && nucleic(&r.seq) { format!("{:.1}", gc as f64 * 100. / all as f64) } else { String::new() };
-        let _ = writeln!(o, "{},{},{},{gc},{}", q(&r.name), q(&r.about), r.seq.len(), r.seq);
-    }
-    o
+    let n = |of: &[u8]| r.seq.bytes().filter(|c| of.contains(&c.to_ascii_uppercase())).count();
+    let (gc, all) = (n(b"GCS"), n(b"ACGTUSW"));
+    let gc = if all > 0 && nucleic(&r.seq) { format!("{:.1}", gc as f64 * 100. / all as f64) } else { String::new() };
+    let _ = writeln!(o, "{},{},{},{gc},{}", q(&r.name), q(&r.about), r.seq.len(), r.seq);
+    Ok(())
 }
-pub fn convert(file: &Path, to: &str, out: &Path) -> Res<Vec<u8>> {
-    let l = named(read(file)?, &stem(out));
-    let name = || file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    Ok(match to {
-        "fa" => write_fasta(&l),
-        "gb" => { if l.iter().any(|r| !nucleic(&r.seq)) { return Err(format!("{} looks like protein, which Venus can't save as GenBank.", name())) } write_genbank(&l, &chrono::Local::now().format("%d-%b-%Y").to_string().to_uppercase()) }
-        "csv" => write_csv(&l),
-        "gff" => { if l.iter().all(|r| r.features.is_empty()) { return Err(format!("{} has no features marked in it.", name())) } write_gff(&l) }
-        "fastq" => {
-            let mut o = String::new();
-            for r in &l {
-                let q = r.quality.as_ref().ok_or(format!("{} has no quality scores. Only FASTQ files and Sanger traces do.", name()))?;
-                let _ = write!(o, "@{}{}{}\n{}\n+\n", r.name, if r.about.is_empty() || l.len() == 1 { "" } else { " " }, if l.len() == 1 { "" } else { &r.about }, r.seq);
-                o.extend(q.iter().map(|q| (q + 33) as char));
-                o.push('\n');
-            }
-            o
+/// Save this file's sequences as another type, named after `stem`.
+pub fn convert(file: &Path, to: &str, stem: &str, out: &Path) -> Res<()> {
+    let (l, name) = (records(file)?, called(file));
+    match to {
+        "fa" => pour(file, stem, out, l, "", write_fasta),
+        "csv" => pour(file, stem, out, l, "name,description,length,gc_percent,sequence\n", write_csv),
+        "fastq" => pour(file, stem, out, l, "", |r, several, o| {
+            let q = r.quality.as_ref().ok_or_else(|| format!("{name} has no quality scores. Only FASTQ files and Sanger traces do."))?;
+            let _ = write!(o, "@{}{}{}\n{}\n+\n", r.name, if r.about.is_empty() || !several { "" } else { " " }, if several { &r.about } else { "" }, r.seq);
+            o.extend(q.iter().map(|q| (q + 33) as char));
+            o.push('\n');
+            Ok(())
+        }),
+        "gb" | "gff" => {
+            let mut l = l.collect::<Res<Vec<_>>>()?;
+            let one = l.len() == 1;
+            l.iter_mut().enumerate().for_each(|(i, r)| named(r, one, stem, i));
+            if l.iter().all(|r| r.seq.is_empty()) { return Err(format!("{name} has no sequence in it.")) }
+            let t = if to == "gff" { if l.iter().all(|r| r.features.is_empty()) { return Err(format!("{name} has no features marked in it.")) } write_gff(&l) } else {
+                if l.iter().any(|r| !nucleic(&r.seq)) { return Err(format!("{name} looks like protein, which Venus can't save as GenBank.")) }
+                write_genbank(&l, &chrono::Local::now().format("%d-%b-%Y").to_string().to_uppercase())
+            };
+            std::fs::write(out, t).map_err(|e| e.to_string())
         }
-        _ => return Err(format!("{} can't be saved as {}.", name(), to.to_uppercase())),
-    }.into_bytes())
+        _ => Err(format!("{name} can't be saved as {}.", to.to_uppercase())),
+    }
 }
 
 // ---- changing ----------------------------------------------------------------------------------------------------
@@ -370,29 +421,28 @@ fn amino(c: &[u8]) -> char {
     is.unwrap_or(b'X') as char
 }
 fn translate(s: &str) -> String { s.as_bytes().chunks_exact(3).map(amino).collect() }
-fn proteins(l: &[Record]) -> Vec<Record> {
+/// Each marked gene as protein, or all of it from the first letter if none is.
+fn proteins(r: Record) -> Vec<Record> {
     let mut out = vec![];
-    for r in l {
-        for f in r.features.iter().filter(|f| f.kind == "CDS" && !f.notes.iter().any(|n| n.0.starts_with("pseudo"))) {
-            let seq = match f.note("translation").map(|t| t.split_whitespace().collect::<String>()).filter(|t| !t.is_empty()) {
-                Some(t) => t, // as published, which allows for codes other than the standard one
-                None => {
-                    if f.note("transl_table").is_some_and(|t| !matches!(t.trim(), "1" | "11")) { continue }
-                    let s: String = pieces(&f.place).into_iter().filter_map(|(a, b, back)| { let s = r.seq.get(a - 1..b)?; Some(if back { revcomp(s) } else { s.into() }) }).collect();
-                    let from = f.note("codon_start").and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 3) - 1;
-                    let mut p = translate(s.get(from..).unwrap_or(""));
-                    if p.ends_with('*') { p.pop(); }
-                    // GTG and TTG also start genes, and are read as M there
-                    if f.note("transl_table").is_some_and(|t| t.trim() == "11") && !f.place.contains('<') && s.get(..3).is_some_and(|c| ["GTG", "TTG", "CTG", "GUG", "UUG", "CUG"].contains(&c.to_uppercase().as_str())) { p.replace_range(..1, "M") }
-                    p
-                }
-            };
-            if seq.is_empty() { continue }
-            let name = ["protein_id", "locus_tag", "gene", "label", "product"].iter().find_map(|k| f.note(k)).map(|n| n.split_whitespace().collect::<Vec<_>>().join("_")).unwrap_or_default();
-            out.push(Record { name, about: f.note("product").unwrap_or("").into(), seq, ..Default::default() });
-        }
+    for f in r.features.iter().filter(|f| f.kind == "CDS" && !f.notes.iter().any(|n| n.0.starts_with("pseudo"))) {
+        let seq = match f.note("translation").map(|t| t.split_whitespace().collect::<String>()).filter(|t| !t.is_empty()) {
+            Some(t) => t, // as published, which allows for codes other than the standard one
+            None => {
+                if f.note("transl_table").is_some_and(|t| !matches!(t.trim(), "1" | "11")) { continue }
+                let s: String = pieces(&f.place).into_iter().filter_map(|(a, b, back)| { let s = r.seq.get(a - 1..b)?; Some(if back { revcomp(s) } else { s.into() }) }).collect();
+                let from = f.note("codon_start").and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 3) - 1;
+                let mut p = translate(s.get(from..).unwrap_or(""));
+                if p.ends_with('*') { p.pop(); }
+                // GTG and TTG also start genes, and are read as M there
+                if f.note("transl_table").is_some_and(|t| t.trim() == "11") && !f.place.contains('<') && s.get(..3).is_some_and(|c| ["GTG", "TTG", "CTG", "GUG", "UUG", "CUG"].contains(&c.to_uppercase().as_str())) { p.replace_range(..1, "M") }
+                p
+            }
+        };
+        if seq.is_empty() { continue }
+        let name = ["protein_id", "locus_tag", "gene", "label", "product"].iter().find_map(|k| f.note(k)).map(|n| n.split_whitespace().collect::<Vec<_>>().join("_")).unwrap_or_default();
+        out.push(Record { name, about: f.note("product").unwrap_or("").into(), seq, ..Default::default() });
     }
-    if out.is_empty() { l.iter().map(|r| Record { name: r.name.clone(), about: r.about.clone(), seq: translate(&r.seq), ..Default::default() }).filter(|r| !r.seq.is_empty()).collect() } else { out }
+    out
 }
 /// Change the sequence itself, saved as FASTA.
 pub fn work(file: &Path, act: &str, o: &Options) -> Res<Vec<PathBuf>> {
@@ -400,15 +450,25 @@ pub fn work(file: &Path, act: &str, o: &Options) -> Res<Vec<PathBuf>> {
     let extra = ACTS.iter().find(|a| a.0 == act).ok_or(format!("There's no sequence tool called {act}."))?.3;
     let dir = o.folder(file)?;
     if crate::types::kind(file).is_some_and(|k| k != crate::types::Kind::Dna) { return Err(format!("{name} isn't a sequence.")) }
-    let l = read(file)?;
-    if let Some(r) = l.iter().find(|r| !nucleic(&r.seq)) { return Err(format!("{} is protein, not DNA or RNA.", if l.len() > 1 { &r.name } else { &name })) }
-    let swap = |s: &str, a: [char; 2], b: [char; 2]| s.chars().map(|c| if c == a[0] { b[0] } else if c == a[1] { b[1] } else { c }).collect::<String>();
-    let each = |f: &dyn Fn(&str) -> String| l.iter().map(|r| Record { seq: f(&r.seq), name: r.name.clone(), about: r.about.clone(), ..Default::default() }).collect::<Vec<_>>();
-    let new = match act { "rna" => each(&|s| swap(s, ['T', 't'], ['U', 'u'])), "dna" => each(&|s| swap(s, ['U', 'u'], ['T', 't'])), "revcomp" => each(&revcomp), _ => proteins(&l) };
-    if new.is_empty() { return Err(format!("{name} is too short to make a protein.")) }
+    let swap = |s: String, a: [u8; 2], b: [u8; 2]| s.bytes().map(|c| (if c == a[0] { b[0] } else if c == a[1] { b[1] } else { c }) as char).collect::<String>();
+    let check = |r: Res<Record>| r.and_then(|r| if nucleic(&r.seq) { Ok(r) } else { Err(format!("{} is protein, not DNA or RNA.", if r.name.is_empty() { &name } else { &r.name })) });
+    let bare = |r: Record, seq| Record { name: r.name, about: r.about, seq, ..Default::default() };
     let out = free_name(&dir, file, extra, "fa", &taken);
-    let text = write_fasta(&named(new, &stem(&out)));
-    save(vec![out], |t| std::fs::write(&t[0], text).map_err(|e| e.to_string()))
+    let stem = stem(&out);
+    let l = records(file)?.map(check);
+    save(vec![out], |t| match act {
+        "protein" => {
+            // Genes are only marked in files that are read whole; if none is, it's the sequences themselves
+            let mut l = l.peekable();
+            if l.peek().is_some_and(|r| r.as_ref().is_ok_and(|r| r.quality.is_none())) && matches!(crate::types::same(&crate::types::ext(file)).as_str(), "gb" | "dna" | "embl") {
+                let all = l.collect::<Res<Vec<_>>>()?;
+                let genes: Vec<_> = all.iter().flat_map(|r| proteins(r.clone())).collect();
+                let l = if genes.is_empty() { all.into_iter().map(|r| { let p = translate(&r.seq); bare(r, p) }).collect() } else { genes };
+                pour(file, &stem, &t[0], l.into_iter().map(Ok), "", write_fasta)
+            } else { pour(file, &stem, &t[0], l.map(|r| r.map(|r| { let p = translate(&r.seq); bare(r, p) })), "", write_fasta) }
+        }
+        _ => pour(file, &stem, &t[0], l.map(|r| r.map(|mut r| { let s = std::mem::take(&mut r.seq); let s = match act { "rna" => swap(s, *b"Tt", *b"Uu"), "dna" => swap(s, *b"Uu", *b"Tt"), _ => revcomp(&s) }; bare(r, s) })), "", write_fasta),
+    })
 }
 
 #[cfg(test)]
