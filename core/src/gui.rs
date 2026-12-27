@@ -21,8 +21,8 @@ const IN: f64 = W - 2. * M;
 /// What the size box says when it can be used
 const SIZES: &str = "As it is, or 50%, 1200, 500 KB";
 
-struct Ui { _window: Retained<NSWindow>, title: Retained<NSTextField>, note: Retained<NSTextField>, to: Retained<NSPopUpButton>, size: Retained<NSTextField>, asks: Retained<NSTextField>, go: Retained<NSButton>, busy: Retained<NSProgressIndicator>, status: Retained<NSTextField>, show: Retained<NSButton>, update: Retained<NSButton>,
-    pages: Vec<Retained<Skin>>, tabs: Vec<Retained<Pill>>, words: Retained<NSTextView>, style: Retained<NSPopUpButton>, changed: Retained<NSTextView>, when: Retained<NSTextField>, zones: Retained<NSTextField> }
+struct Ui { _window: Retained<NSWindow>, title: Retained<NSTextField>, note: Retained<NSTextField>, to: Retained<Drop>, size: Retained<NSTextField>, asks: Retained<NSTextField>, go: Retained<NSButton>, busy: Retained<NSProgressIndicator>, status: Retained<NSTextField>, show: Retained<NSButton>, update: Retained<NSButton>,
+    pages: Vec<Retained<Skin>>, tabs: Vec<Retained<Pill>>, words: Retained<NSTextView>, style: Retained<Drop>, changed: Retained<NSTextView>, when: Retained<NSTextField>, zones: Retained<NSTextField> }
 #[derive(Default)]
 struct Ivars { ui: OnceCell<Ui>, files: RefCell<Vec<PathBuf>>, ids: RefCell<Vec<String>>, saved: RefCell<Vec<PathBuf>>, version: RefCell<String> }
 
@@ -51,6 +51,8 @@ const EDGE: [Paint; 2] = [(0x8F, 0x1D, 0x50, 0.08), (255, 255, 255, 0.08)];
 const TRACK: [Paint; 2] = [(0x8F, 0x1D, 0x50, 0.07), (0, 0, 0, 0.2)];
 const RAISED: [Paint; 2] = [(255, 255, 255, 1.), (255, 255, 255, 0.14)];
 const SKY: [[Paint; 3]; 2] = [[(0xFF, 0xF4, 0xE6, 1.), (0xFF, 0xE1, 0xD9, 1.), (0xF9, 0xCC, 0xD6, 1.)], [(0x43, 0x18, 0x2F, 1.), (0x2B, 0x12, 0x22, 1.), (0x1F, 0x0F, 0x1B, 1.)]];
+/// Behind the open list. Solid, as other windows can be under it
+const PAPER: [Paint; 2] = [(0xFF, 0xFA, 0xF7, 1.), (0x3A, 0x19, 0x2C, 1.)];
 const SUNSET: [Paint; 2] = [(0xD9, 0x43, 0x4F, 1.), (0xB8, 0x25, 0x58, 1.)];
 
 fn paint((r, g, b, a): Paint) -> Retained<NSColor> { NSColor::colorWithSRGBRed_green_blue_alpha(r as f64 / 255., g as f64 / 255., b as f64 / 255., a) }
@@ -190,6 +192,145 @@ define_class!(
     }
 );
 impl DropView { fn glow(&self, on: bool) { self.ivars().set(on); self.setNeedsDisplay(true) } }
+
+/// Each line of the open list, the space round them, and how many show before it scrolls (the half says there's more)
+const LINE: f64 = 32.;
+const PAD: f64 = 6.;
+const SHOWN: f64 = 9.5;
+struct Lines { names: Vec<String>, now: Option<usize>, hot: Cell<Option<usize>>, down: Cell<f64> }
+define_class!(
+    /// The list a drop-down opens, drawn to match the window.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VenusLines"]
+    #[ivars = Lines]
+    struct List;
+    impl List {
+        #[unsafe(method(isFlipped))]
+        fn flipped(&self) -> bool { true }
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            let d = is_dark(&self.effectiveAppearance()) as usize;
+            let (b, l) = (self.bounds(), self.ivars());
+            let shape = rounded(b, 0., 14.);
+            fill(&shape, PAPER[d]);
+            stroke(&rounded(b, 0.5, 13.5), EDGE[d], 1.);
+            shape.addClip();
+            for (i, name) in l.names.iter().enumerate() {
+                let y = PAD + i as f64 * LINE - l.down.get();
+                if y > b.size.height || y + LINE < 0. { continue }
+                let (hot, now) = (l.hot.get() == Some(i), l.now == Some(i));
+                if hot { blend(&rounded(rect(PAD, y, b.size.width - 2. * PAD, LINE), 0., 9.), &SUNSET, 0.) }
+                let (white, bold) = ((255, 255, 255, 1.), unsafe { NSFontWeightSemibold });
+                write(name, rect(PAD + 12., y + 7.5, b.size.width - 2. * PAD - 48., 18.), if now { bold } else { unsafe { NSFontWeightMedium } }, if hot { white } else { INK[d] });
+                if now { write("✓", rect(b.size.width - PAD - 26., y + 7.5, 18., 18.), bold, if hot { white } else { ROSE[d] }) }
+            }
+        }
+    }
+);
+fn write(s: &str, r: NSRect, weight: NSFontWeight, c: Paint) {
+    let (font, colour) = (NSFont::systemFontOfSize_weight(13.5, weight), paint(c));
+    let looks: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> = NSDictionary::from_slices(unsafe { &[NSFontAttributeName, NSForegroundColorAttributeName] }, &[font.as_ref(), colour.as_ref()]);
+    unsafe { ns(s).drawInRect_withAttributes(r, Some(&looks)) }
+}
+impl List {
+    fn most(&self) -> f64 { (self.ivars().names.len() as f64 * LINE + 2. * PAD - self.bounds().size.height).max(0.) }
+    fn scroll(&self, to: f64) { self.ivars().down.set(to.clamp(0., self.most())); self.setNeedsDisplay(true) }
+    fn light(&self, i: Option<usize>) { if self.ivars().hot.replace(i) != i { self.setNeedsDisplay(true) } }
+    /// Light a line and bring it into view
+    fn go(&self, i: usize) {
+        self.light(Some(i));
+        let (y, h) = (i as f64 * LINE, self.bounds().size.height);
+        self.scroll(self.ivars().down.get().clamp((y + LINE + 2. * PAD - h).max(0.), y))
+    }
+    /// Which line is `y` down from the top
+    fn at(&self, y: f64) -> Option<usize> { let n = (y - PAD + self.ivars().down.get()) / LINE; (n >= 0. && (n as usize) < self.ivars().names.len()).then_some(n as usize) }
+}
+
+define_class!(
+    /// A drop-down. Still the system's in every other way, so VoiceOver works with it as usual.
+    #[unsafe(super(NSPopUpButton))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VenusDrop"]
+    struct Drop;
+    impl Drop {
+        #[unsafe(method(mouseDown:))]
+        fn pressed(&self, _: &NSEvent) { self.open() }
+        #[unsafe(method(keyDown:))]
+        fn key(&self, e: &NSEvent) { if matches!(e.keyCode(), 49 | 125 | 126) { self.open() } else { unsafe { msg_send![super(self), keyDown: e] } } }
+    }
+);
+impl Drop {
+    fn make(mtm: MainThreadMarker, r: NSRect) -> Retained<Self> { let v = Self::alloc(mtm).set_ivars(()); unsafe { msg_send![super(v), initWithFrame: r, pullsDown: false] } }
+    fn open(&self) {
+        let (mtm, names) = (self.mtm(), self.itemTitles().iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let (Some(window), Some(card)) = (self.window(), unsafe { self.superview() }) else { return };
+        if !self.isEnabled() || names.is_empty() { return }
+        let from = window.convertRectToScreen(card.convertRect_toView(card.bounds(), None));
+        let h = (names.len() as f64).min(SHOWN) * LINE + 2. * PAD;
+        // Under its card, or over it if there isn't room
+        let mut y = from.origin.y - 6. - h;
+        if let Some(s) = window.screen().map(|s| s.visibleFrame()) { if y < s.origin.y { y = (from.origin.y + from.size.height + 6.).min(s.origin.y + s.size.height - h) } }
+        let r = rect(from.origin.x, y, from.size.width, h);
+        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), r, NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, NSBackingStoreType::Buffered, false);
+        unsafe { panel.setReleasedWhenClosed(false) };
+        panel.setOpaque(false);
+        panel.setBackgroundColor(Some(&NSColor::clearColor()));
+        panel.setHasShadow(true);
+        panel.setLevel(NSPopUpMenuWindowLevel);
+        let now = usize::try_from(self.indexOfSelectedItem()).ok();
+        let list: Retained<List> = unsafe { msg_send![super(List::alloc(mtm).set_ivars(Lines { names, now, hot: Cell::new(None), down: Cell::new(0.) })), initWithFrame: rect(0., 0., r.size.width, h)] };
+        panel.setContentView(Some(&list));
+        if let Some(i) = now { list.go(i) }
+        panel.orderFront(None);
+        let pick = self.follow(&panel, &list);
+        panel.orderOut(None);
+        // What's on offer can change while it's open, if a file has just been looked at
+        let Some(i) = pick.filter(|i| self.itemTitleAtIndex(*i as isize).to_string() == list.ivars().names[*i]) else { return };
+        self.selectItemAtIndex(i as isize);
+        unsafe { self.sendAction_to(self.action(), self.target().as_deref()) };
+    }
+    /// Until something's chosen or it's dismissed. The way menus work: one click to open and one to choose, or press, drag and let go.
+    fn follow(&self, panel: &NSPanel, list: &List) -> Option<usize> {
+        let app = NSApplication::sharedApplication(self.mtm());
+        let last = list.ivars().names.len() - 1;
+        let (start, mut mouse) = (NSEvent::mouseLocation(), NSEvent::mouseLocation());
+        let mut moved = false;
+        while app.isActive() {
+            let e = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&NSDate::dateWithTimeIntervalSinceNow(0.03)), unsafe { NSEventTrackingRunLoopMode }, true);
+            let at = NSEvent::mouseLocation();
+            let f = panel.frame();
+            let inside = at.x >= f.origin.x && at.x < f.origin.x + f.size.width && at.y >= f.origin.y && at.y < f.origin.y + f.size.height;
+            let under = || if inside { list.at(f.origin.y + f.size.height - at.y) } else { None };
+            // Only when it moves, so a still mouse doesn't fight the arrow keys
+            if at != mouse { mouse = at; moved |= (at.x - start.x).abs() + (at.y - start.y).abs() > 4.; list.light(under()) }
+            let Some(e) = e else { continue };
+            match e.r#type() {
+                NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown => { if !inside { return None } moved = true }
+                NSEventType::LeftMouseUp => if let Some(i) = under().filter(|_| moved) { return Some(i) },
+                NSEventType::LeftMouseDragged | NSEventType::MouseMoved | NSEventType::KeyUp => {}
+                NSEventType::ScrollWheel => if inside {
+                    list.scroll(list.ivars().down.get() - e.scrollingDeltaY() * if e.hasPreciseScrollingDeltas() { 1. } else { LINE });
+                    list.light(under())
+                },
+                NSEventType::KeyDown => { let hot = list.ivars().hot.get(); match e.keyCode() {
+                    53 | 48 => return None, // Esc, Tab
+                    36 | 76 | 49 => return hot, // Return, Enter, Space
+                    125 => list.go(hot.map_or(0, |i| (i + 1).min(last))),
+                    126 => list.go(hot.map_or(last, |i| i.saturating_sub(1))),
+                    115 | 116 => list.go(0), // Home, Page Up
+                    119 | 121 => list.go(last), // End, Page Down
+                    // A letter goes to the next line that starts with it
+                    _ => { let c = e.charactersIgnoringModifiers().map(|c| c.to_string().to_lowercase()).unwrap_or_default();
+                        let from = hot.map_or(0, |i| i + 1);
+                        if let Some(i) = (0..=last).map(|i| (from + i) % (last + 1)).find(|i| !c.is_empty() && list.ivars().names[*i].to_lowercase().starts_with(&c)) { list.go(i) } }
+                } }
+                _ => app.sendEvent(&e),
+            }
+        }
+        None
+    }
+}
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -481,13 +622,15 @@ impl App {
             (c, l)
         };
         let popup = |c: &Skin| {
+            let knob = Skin::make(mtm, rect(IN - 37., 9., 26., 26.), Look::Track, 13.);
             if let Some(i) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("chevron.down"), None) {
                 let v = NSImageView::imageViewWithImage(&i, mtm);
-                v.setFrame(rect(IN - 32., 15., 16., 14.));
+                v.setFrame(rect(6., 6., 14., 14.));
                 v.setContentTintColor(Some(&tone(ROSE)));
-                c.addSubview(&v);
+                knob.addSubview(&v);
             }
-            let p = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), rect(96., 8., IN - 108., 28.), false);
+            c.addSubview(&knob);
+            let p = Drop::make(mtm, rect(96., 8., IN - 108., 28.));
             p.setBordered(false);
             p.setFont(Some(&NSFont::systemFontOfSize_weight(13.5, unsafe { NSFontWeightMedium })));
             if let Some(cell) = p.cell().and_then(|c| c.downcast::<NSPopUpButtonCell>().ok()) { cell.setArrowPosition(NSPopUpArrowPosition::NoArrow) }
