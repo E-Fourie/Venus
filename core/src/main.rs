@@ -65,7 +65,9 @@ pub fn choices(files: &[PathBuf]) -> Value {
     }).filter(|v| files.is_empty() || !v["files"].as_array().unwrap().is_empty()).collect();
     let mut known: Vec<_> = files.iter().filter(|p| types::kind(p).is_some()).collect();
     known.sort_by(|a, b| types::natural(a, b));
-    json!({ "files": known.iter().map(|p| json!({ "path": p, "kind": format!("{:?}", types::kind(p).unwrap()).to_lowercase() })).collect::<Vec<_>>(), "types": ok })
+    // One PDF can be made from any mix of these, so it's still on offer when nothing else is
+    let together = files.len() > 1 && files.iter().all(|p| matches!(types::kind(p), Some(types::Kind::Image | types::Kind::Pdf)));
+    json!({ "mixed": types::mixed(files), "together": together, "files": known.iter().map(|p| json!({ "path": p, "kind": format!("{:?}", types::kind(p).unwrap()).to_lowercase() })).collect::<Vec<_>>(), "types": ok })
 }
 pub fn all(files: &[PathBuf], to: Option<&str>, o: &Options, mut each: impl FnMut(&Path, &Res<Vec<PathBuf>>)) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
     let (mut saved, mut failed) = (vec![], vec![]);

@@ -166,6 +166,23 @@ fn text_and_time() {
     assert!(fails(&[&"time", &"3pm narnia"]).contains("narnia"));
 }
 #[test]
+fn several_at_once() {
+    let d = Dir::new("several");
+    let file = |n: &str| { fs::write(d.at(n), ">x\nACGT\n").unwrap(); d.at(n) };
+    let (a, b, c, zip) = (file("a.fa"), file("b.fasta"), file("c.FA"), file("d.zip"));
+    let types = |l: &[&PathBuf]| -> Value { let mut w: Vec<&dyn AsRef<std::ffi::OsStr>> = vec![&"types", &"--json", &"--"]; for f in l { w.push(f) } serde_json::from_str(&ok(&w)).unwrap() };
+    let same = types(&[&a, &b, &c]);
+    assert!(same["mixed"].is_null() && same["types"].as_array().unwrap().iter().all(|t| t["files"].as_array().unwrap().len() == 3));
+    ok(&[&a, &b, &c, &"--to", &"gb"]);
+    assert_eq!(d.names().iter().filter(|n| n.ends_with(".gb")).count(), 3);
+    // Something it can't read counts as another type, rather than being left out quietly
+    assert!(types(&[&a, &zip])["mixed"].as_str().unwrap().contains("FA and ZIP"));
+    let (jpg, pdf) = (d.at("p.jpg"), d.at("p.pdf"));
+    let v = types(&[&jpg, &pdf]);
+    assert!(v["mixed"].is_string() && v["together"] == true);
+    assert_eq!((types(&[&jpg, &zip])["together"].clone(), types(&[&pdf])["together"].clone()), (json!(false), json!(false)));
+}
+#[test]
 fn mistakes_leave_nothing_behind() {
     let d = Dir::new("mistakes");
     fs::write(d.at("broken.stl"), "not a model").unwrap();

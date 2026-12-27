@@ -27,7 +27,8 @@ struct Ui { _window: Retained<NSWindow>, title: Retained<NSTextField>, note: Ret
 struct Ivars { ui: OnceCell<Ui>, files: RefCell<Vec<PathBuf>>, ids: RefCell<Vec<String>>, saved: RefCell<Vec<PathBuf>>, version: RefCell<String> }
 
 /// What a background job has to say, picked up on the main thread.
-enum News { Done(Vec<PathBuf>, Vec<(PathBuf, String)>), Say(String), Types(Vec<PathBuf>, Vec<(String, String)>), /// a newer version, and whether to say so out loud
+enum News { Done(Vec<PathBuf>, Vec<(PathBuf, String)>), Say(String), /// files, what they can become, and what to say if they're not all one type
+    Types(Vec<PathBuf>, Vec<(String, String)>, Option<String>), /// a newer version, and whether to say so out loud
     Newer(String, bool), Updated(Result<PathBuf, String>) }
 static NEWS: Mutex<Vec<News>> = Mutex::new(vec![]);
 struct Boss(Retained<App>);
@@ -483,8 +484,11 @@ impl App {
             if known.iter().any(|f| types::kind(f) == Some(Kind::Dna)) { l.extend(dna::ACTS.iter().map(|(id, name, note, _)| (format!("dna:{id}"), format!("{name}  –  {note}")))) }
             let pdfs = known.iter().any(|f| types::kind(f) == Some(Kind::Pdf));
             if pdfs { l.splice(0..0, pdf::ACTS.iter().map(|(id, name, note, _)| (format!("pdf:{id}"), format!("{name}  –  {note}")))); }
-            if known.iter().filter(|f| matches!(types::kind(f), Some(Kind::Image | Kind::Pdf))).count() > 1 { l.insert(if pdfs { 0 } else { l.len() }, ("combined".into(), "One PDF  –  all of them, in name order".into())) }
-            b.tell(News::Types(known, l));
+            let mixed = c["mixed"].as_str().map(str::to_string);
+            // All of them, with any Venus can't read, so nothing is left out without saying so
+            let shown = if mixed.is_some() && !known.is_empty() { l.clear(); files } else { known };
+            if c["together"] == true { l.insert(if pdfs && mixed.is_none() { 0 } else { l.len() }, ("combined".into(), "One PDF  –  all of them, in name order".into())) }
+            b.tell(News::Types(shown, l, mixed));
         });
     }
     fn hear(&self, n: News) {
@@ -499,23 +503,25 @@ impl App {
                 if aloud { self.turn_to(0); self.say(&format!("Venus {v} is out.")) }
             }
             News::Updated(Ok(app)) => { update::reopen(&app); NSApplication::sharedApplication(self.mtm()).terminate(None) }
-            News::Updated(Err(e)) => { u.update.setEnabled(true); u.go.setEnabled(!self.ivars().files.borrow().is_empty()); self.say(&e) }
-            News::Types(files, l) => {
+            News::Updated(Err(e)) => { u.update.setEnabled(true); u.go.setEnabled(self.chosen().is_some()); self.say(&e) }
+            News::Types(files, l, mixed) => {
                 if files.is_empty() { return self.say("Venus can't convert that type of file.") }
                 let name = files[0].file_name().unwrap_or_default().to_string_lossy().into_owned();
-                u.title.setStringValue(&ns(&if files.len() == 1 { name } else { format!("{} files", files.len()) }));
+                u.title.setStringValue(&ns(&if files.len() == 1 { name } else if mixed.is_some() { format!("{} files of different types", files.len()) } else { format!("{} {} files", files.len(), types::same(&types::ext(&files[0])).to_uppercase()) }));
                 u.note.setStringValue(&ns("Drop others here to change them"));
                 u.to.removeAllItems();
                 for (_, t) in &l { u.to.addItemWithTitle(&ns(t)) }
-                let images = files.iter().any(|f| types::kind(f) == Some(Kind::Image));
+                let images = files.iter().all(|f| types::kind(f) == Some(Kind::Image));
                 if images { u.to.addItemWithTitle(&ns("Same type  –  only change the size")) }
-                u.to.setEnabled(true);
-                u.go.setEnabled(true);
+                let any = images || !l.is_empty();
+                if !any { u.to.addItemWithTitle(&ns("Select files of the same type")); u.size.setStringValue(&ns("")); u.size.setEnabled(false) }
+                u.to.setEnabled(any);
+                u.go.setEnabled(any);
                 u.show.setHidden(true);
                 *self.ivars().ids.borrow_mut() = l.into_iter().map(|x| x.0).chain(images.then(|| "same".into())).collect();
                 *self.ivars().files.borrow_mut() = files;
                 self.picked();
-                self.say("Copies are saved next to the originals.");
+                self.say(mixed.as_deref().unwrap_or("Copies are saved next to the originals."));
             }
             News::Done(saved, failed) => {
                 unsafe { u.busy.stopAnimation(None) };
@@ -576,7 +582,8 @@ impl App {
             } else {
                 // Of a mixed lot, only those that can become it
                 let l: Vec<_> = files.into_iter().filter(|f| if to == "same" { types::kind(f) == Some(Kind::Image) } else { types::targets(f).contains(&to.as_str()) }).collect();
-                all(&l, (to != "same").then_some(to.as_str()), &o, |_, _| {})
+                let (mut done, many) = (0, l.len());
+                all(&l, (to != "same").then_some(to.as_str()), &o, |_, _| { done += 1; if done < many { b.tell(News::Say(format!("Converting… {done} of {many} done"))) } })
             };
             b.tell(News::Done(saved, failed));
         });

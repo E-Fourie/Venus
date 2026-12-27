@@ -19,7 +19,8 @@ cat > "$D/look.svg" <<< '<svg xmlns="http://www.w3.org/2000/svg" width="300" hei
 shot() { screencapture -x "build/shots/$1.png" || true; }
 open -a /Applications/Venus.app; sleep 6; shot 1-empty
 P=$(pgrep -f "Venus.app/Contents/MacOS/Venus" | head -1); [[ -n "$P" ]] || { echo "The app didn't stay open."; ls ~/Library/Logs/DiagnosticReports 2>/dev/null; exit 1; }
-open -a /Applications/Venus.app "$D/look.svg" "$D/part.step"; sleep 4; shot 2-files
+open -a /Applications/Venus.app "$D/look.svg" "$D/part.step"; sleep 4; shot 2-different-types
+cp "$D/look.svg" "$D/look two.svg"; open -a /Applications/Venus.app "$D/look.svg" "$D/look two.svg"; sleep 4; shot 2-same-type
 kill -0 "$P" || { echo "The app closed when given files."; exit 1; }
 echo "memory: $(footprint "$P" 2>/dev/null | grep -m1 -iE 'footprint' || ps -o rss= -p "$P")"
 # The other tabs, by clicking them, and at night

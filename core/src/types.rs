@@ -43,6 +43,20 @@ pub fn same(e: &str) -> String {
 }
 pub fn kind(p: &Path) -> Option<Kind> { let e = ext(p); KINDS.iter().find(|k| k.1.contains(&e.as_str())).map(|k| k.0) }
 
+/// What to say when a selection isn't all one type, so can't be converted together. JPG and JPEG are one type.
+pub fn mixed(files: &[PathBuf]) -> Option<String> {
+    let mut l: Vec<String> = vec![];
+    for f in files { let e = same(&ext(f)).to_uppercase(); if !l.contains(&e) { l.push(e) } }
+    if l.len() < 2 { return None }
+    // Folders, and files with nothing after a dot
+    let blank = l.iter().position(|e| e.is_empty()).map(|i| l.remove(i)).is_some();
+    let more = l.len().saturating_sub(3);
+    l.truncate(3);
+    if more > 0 || blank { l.push("other".into()) }
+    let last = l.pop()?;
+    Some(format!("You selected {} and {last} files. To convert several at once, select files of the same type.", l.join(", ")))
+}
+
 /// Never the type it already is.
 pub fn targets(p: &Path) -> Vec<&'static str> {
     let now = same(&ext(p));
@@ -92,6 +106,15 @@ mod tests {
         assert_eq!((targets(p("x.dna")), targets(p("x.fastq.gz"))), (vec!["fa", "gb", "gff", "csv"], vec!["fa", "gb", "csv"]));
         assert_eq!(free_name(p("/a"), p("/a/r.1.fastq.gz"), "", "fa", &|_| false), p("/a/r.1.fa"));
         assert_eq!(format(".JPEG").unwrap().id, "jpg");
+    }
+    #[test]
+    fn only_one_type_at_a_time() {
+        let say = |l: &[&str]| mixed(&l.iter().map(PathBuf::from).collect::<Vec<_>>());
+        assert_eq!((say(&[]), say(&["a.png"]), say(&["a.jpg", "b.JPEG", "c.JPG"]), say(&["a.fa", "b.fasta.gz"])), (None, None, None, None));
+        assert!(say(&["a.jpg", "b.png", "c.jpeg"]).unwrap().starts_with("You selected JPG and PNG files."));
+        assert!(say(&["a.jpg", "b.png", "c.zip"]).unwrap().starts_with("You selected JPG, PNG and ZIP files."));
+        assert!(say(&["a.jpg", "a folder"]).unwrap().starts_with("You selected JPG and other files."));
+        assert!(say(&["a.jpg", "b.png", "c.gif", "d.bmp", "e.pdf"]).unwrap().starts_with("You selected JPG, PNG, GIF and other files."));
     }
     #[test]
     fn names_never_land_on_another_file() {

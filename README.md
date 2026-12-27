@@ -41,6 +41,9 @@ once, then allow it in System Settings → Privacy & Security.
 | Text | UPPERCASE, lowercase, Title Case, Sentence case, camelCase, PascalCase, snake_case, CONSTANT_CASE, kebab-case and more |
 | A time | The same time anywhere, allowing for daylight saving |
 
+Select several files of the same type to convert them all at once. If they're different types, Venus asks you to select
+one type. Combining into one PDF and resizing images work with a mix.
+
 Copies are saved next to the original with the same name. If that name is taken it becomes `name 2.jpg`; nothing is ever
 replaced, and originals aren't touched. Everything happens on your Mac.
 

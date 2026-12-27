@@ -18,6 +18,10 @@ export default function Convert() {
     <List isLoading={isLoading} searchBarPlaceholder={data ? `Convert ${what} to…` : "Convert to…"}>
       {error ? (
         <Problem title="Nothing to convert" error={error} retry={revalidate} />
+      ) : data?.mixed ? (
+        <Problem title="Select files of the same type" error={new Error(data.mixed)} retry={revalidate}>
+          {data.together && <Action title="Combine into One PDF Instead" icon={Icon.PlusTopRightSquare} onAction={() => hand({ files: pages, to: "combined" })} />}
+        </Problem>
       ) : (
         <List.Section title={files.length ? what : ""} subtitle="Saved next to the original">
           {data?.types.map((t) => (

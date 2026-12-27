@@ -53,6 +53,10 @@ export interface Type {
   files: string[];
 }
 export interface Selection {
+  /** what to say when they're not all one type, so can't be converted together */
+  mixed: string | null;
+  /** whether they can all go in one PDF, mixed or not */
+  together: boolean;
   files: { path: string; kind: "image" | "pdf" | "doc" | "slides" | "sheet" | "model" | "dna" }[];
   types: Type[];
 }
@@ -137,6 +141,7 @@ export async function quick(to: string, job?: Job): Promise<void> {
   if (job?.files) return convert(job);
   try {
     const s = await selection();
+    if (s.mixed) throw new Error(s.mixed);
     const t = s.types.find((x) => x.id === to);
     if (!t) throw new Error(`${s.files.length === 1 ? `${path.basename(s.files[0].path)} can't` : "None of these can"} be saved as ${to.toUpperCase()}, or already ${s.files.length === 1 ? "is" : "are"}.`);
     await convert({ files: t.files, to });
