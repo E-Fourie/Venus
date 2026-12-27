@@ -141,6 +141,17 @@
       "keywords": [
         "image"
       ]
+    },
+    {
+      "name": "update-venus",
+      "title": "Update Venus",
+      "subtitle": "Venus",
+      "description": "Get the newest version of the Venus app and this extension.",
+      "mode": "no-view",
+      "keywords": [
+        "upgrade",
+        "version"
+      ]
     }
   ],
   "preferences": [

@@ -2,7 +2,7 @@
 //! framework in memory, and closing it quits. Everything is measured from the top left.
 use crate::convert::{combine, parse_size, Options};
 use crate::types::{self, Kind};
-use crate::{all, change, choices, dna, edit, pdf, places, raycast, text, time};
+use crate::{all, change, choices, dna, edit, pdf, places, raycast, text, time, update};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -21,13 +21,14 @@ const IN: f64 = W - 2. * M;
 /// What the size box says when it can be used
 const SIZES: &str = "As it is, or 50%, 1200, 500 KB";
 
-struct Ui { _window: Retained<NSWindow>, title: Retained<NSTextField>, note: Retained<NSTextField>, to: Retained<NSPopUpButton>, size: Retained<NSTextField>, asks: Retained<NSTextField>, go: Retained<NSButton>, busy: Retained<NSProgressIndicator>, status: Retained<NSTextField>, show: Retained<NSButton>,
+struct Ui { _window: Retained<NSWindow>, title: Retained<NSTextField>, note: Retained<NSTextField>, to: Retained<NSPopUpButton>, size: Retained<NSTextField>, asks: Retained<NSTextField>, go: Retained<NSButton>, busy: Retained<NSProgressIndicator>, status: Retained<NSTextField>, show: Retained<NSButton>, update: Retained<NSButton>,
     pages: Vec<Retained<Skin>>, tabs: Vec<Retained<Pill>>, words: Retained<NSTextView>, style: Retained<NSPopUpButton>, changed: Retained<NSTextView>, when: Retained<NSTextField>, zones: Retained<NSTextField> }
 #[derive(Default)]
-struct Ivars { ui: OnceCell<Ui>, files: RefCell<Vec<PathBuf>>, ids: RefCell<Vec<String>>, saved: RefCell<Vec<PathBuf>> }
+struct Ivars { ui: OnceCell<Ui>, files: RefCell<Vec<PathBuf>>, ids: RefCell<Vec<String>>, saved: RefCell<Vec<PathBuf>>, version: RefCell<String> }
 
 /// What a background job has to say, picked up on the main thread.
-enum News { Done(Vec<PathBuf>, Vec<(PathBuf, String)>), Say(String), Types(Vec<PathBuf>, Vec<(String, String)>) }
+enum News { Done(Vec<PathBuf>, Vec<(PathBuf, String)>), Say(String), Types(Vec<PathBuf>, Vec<(String, String)>), /// a newer version, and whether to say so out loud
+    Newer(String, bool), Updated(Result<PathBuf, String>) }
 static NEWS: Mutex<Vec<News>> = Mutex::new(vec![]);
 struct Boss(Retained<App>);
 // SAFETY: only ever used to send a message to the main thread, which is where it's then run
@@ -203,7 +204,10 @@ define_class!(
             #[allow(deprecated)]
             NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true);
             let b = self.boss();
-            std::thread::spawn(move || match raycast::sync() { Ok(Some(m)) | Err(m) => b.tell(News::Say(m)), Ok(None) => {} });
+            std::thread::spawn(move || {
+                match raycast::sync() { Ok(Some(m)) | Err(m) => b.tell(News::Say(m)), Ok(None) => {} }
+                if let Ok(Some(v)) = update::check(false) { b.tell(News::Newer(v, false)) }
+            });
         }
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn quits(&self, _: &NSApplication) -> bool { true }
@@ -246,6 +250,52 @@ define_class!(
         fn add_command(&self, _: Option<&AnyObject>) { self.alert("Command line", &raycast::link().unwrap_or_else(|e| e)) }
         #[unsafe(method(copyMcp:))]
         fn copy_mcp(&self, _: Option<&AnyObject>) { copy(&raycast::mcp_setup()); self.alert("Copied", "Paste this into your assistant's MCP settings. For Claude Desktop that's Settings, Developer, Edit Config.") }
+        #[unsafe(method(checkUpdate:))]
+        fn check_update(&self, _: Option<&AnyObject>) {
+            let b = self.boss();
+            std::thread::spawn(move || b.tell(match update::check(true) { Ok(Some(v)) => News::Newer(v, true), Ok(None) => News::Newer(String::new(), true), Err(e) => News::Say(e) }));
+        }
+        #[unsafe(method(daily:))]
+        fn daily(&self, i: &NSMenuItem) { let on = !update::daily(); update::set_daily(on); i.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff }) }
+        #[unsafe(method(getUpdate:))]
+        fn get_update(&self, _: Option<&AnyObject>) {
+            let (u, v) = (self.ui(), self.ivars().version.borrow().clone());
+            u.update.setEnabled(false);
+            u.go.setEnabled(false);
+            self.turn_to(0);
+            self.say(&format!("Getting Venus {v}. It reopens by itself when it's ready."));
+            let b = self.boss();
+            std::thread::spawn(move || b.tell(News::Updated(update::install(&v))));
+        }
+        /// The Mac's own About window, with who made it and what it's made with
+        #[unsafe(method(about:))]
+        fn about(&self, _: Option<&AnyObject>) {
+            let all = NSMutableAttributedString::new();
+            let para = NSMutableParagraphStyle::new();
+            para.setAlignment(NSTextAlignment::Center);
+            para.setParagraphSpacing(6.);
+            let small = NSFont::systemFontOfSize(11.);
+            let put = |words: &str, link: Option<&str>| {
+                let colour = NSColor::labelColor();
+                let looks: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> = NSDictionary::from_slices(unsafe { &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] }, &[small.as_ref(), colour.as_ref(), para.as_ref()]);
+                let piece = NSMutableAttributedString::from_attributed_nsstring(&*unsafe { NSAttributedString::new_with_attributes(&ns(words), &looks) });
+                if let Some(u) = link.and_then(|l| NSURL::URLWithString(&ns(l))) { unsafe { piece.addAttribute_value_range(NSLinkAttributeName, &u, NSRange::new(0, words.encode_utf16().count())) } }
+                all.appendAttributedString(&piece);
+            };
+            put("Made by Elliott Fourie\n", None);
+            put("github.com/E-Fourie/Venus\n", Some("https://github.com/E-Fourie/Venus"));
+            put("Free and open source under the ", None);
+            put("MIT licence", Some("https://github.com/E-Fourie/Venus/blob/main/LICENSE"));
+            put(". CAD files are read and written by ", None);
+            put("Open CASCADE Technology", Some("https://dev.opencascade.org"));
+            put(" (LGPL 2.1 with its exception). All the licences are under Venus, Licences.", None);
+            let o: Retained<NSDictionary<NSAboutPanelOptionKey, AnyObject>> = NSDictionary::from_slices(&[unsafe { NSAboutPanelOptionCredits }], &[all.as_ref()]);
+            unsafe { NSApplication::sharedApplication(self.mtm()).orderFrontStandardAboutPanelWithOptions(&o) };
+        }
+        #[unsafe(method(licences:))]
+        fn licences(&self, _: Option<&AnyObject>) {
+            if let Some(p) = NSBundle::mainBundle().resourcePath() { NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&ns(&format!("{p}/licences")))); }
+        }
         #[unsafe(method(website:))]
         fn website(&self, _: Option<&AnyObject>) { if let Some(u) = NSURL::URLWithString(&ns("https://github.com/E-Fourie/Venus/releases/latest")) { NSWorkspace::sharedWorkspace().openURL(&u); } }
     }
@@ -291,6 +341,15 @@ impl App {
         let u = self.ui();
         match n {
             News::Say(s) => self.say(&s),
+            News::Newer(v, aloud) => {
+                if v.is_empty() { return self.alert("Venus is up to date", concat!("You have version ", env!("CARGO_PKG_VERSION"), ".")) }
+                u.update.setTitle(&ns(&format!("Update to {v}")));
+                u.update.setHidden(false);
+                *self.ivars().version.borrow_mut() = v.clone();
+                if aloud { self.turn_to(0); self.say(&format!("Venus {v} is out.")) }
+            }
+            News::Updated(Ok(app)) => { update::reopen(&app); NSApplication::sharedApplication(self.mtm()).terminate(None) }
+            News::Updated(Err(e)) => { u.update.setEnabled(true); u.go.setEnabled(!self.ivars().files.borrow().is_empty()); self.say(&e) }
             News::Types(files, l) => {
                 if files.is_empty() { return self.say("Venus can't convert that type of file.") }
                 let name = files[0].file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -474,7 +533,7 @@ impl App {
         drop.addSubview(&icon);
         let title = label("Drop files here", rect(16., 116., IN - 32., 22.), 17., INK);
         title.setFont(Some(&NSFont::systemFontOfSize_weight(17., unsafe { NSFontWeightSemibold })));
-        let note = label("or click to choose. Images, documents, PDFs and 3D models.", rect(16., 142., IN - 32., 18.), 12.5, DIM);
+        let note = label("or click to choose. Images, documents, PDFs, DNA and 3D models.", rect(16., 142., IN - 32., 18.), 12.5, DIM);
         for l in [&title, &note] { l.setAlignment(NSTextAlignment::Center); l.setMaximumNumberOfLines(1); l.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle); drop.addSubview(l) }
         v.addSubview(&drop);
         let to = popup(&row(v, 292., "Do this").0);
@@ -493,6 +552,9 @@ impl App {
         let show = Pill::make(self, "Show in Finder", rect(W - M - 264., 442., 136., 38.), Kindness::Soft, sel!(reveal:));
         show.setHidden(true);
         v.addSubview(&show);
+        let update = Pill::make(self, "Update", rect(M, 442., 136., 38.), Kindness::Soft, sel!(getUpdate:));
+        update.setHidden(true);
+        v.addSubview(&update);
         let busy = NSProgressIndicator::initWithFrame(NSProgressIndicator::alloc(mtm), rect(W - M - 150., 452., 18., 18.));
         busy.setStyle(NSProgressIndicatorStyle::Spinning);
         busy.setDisplayedWhenStopped(false);
@@ -548,7 +610,7 @@ impl App {
         window.setContentView(Some(&sky));
         window.center();
         window.makeKeyAndOrderFront(None);
-        let _ = self.ivars().ui.set(Ui { _window: window, title, note, to, size, asks, go: go.into_super(), busy, status, show: show.into_super(), pages, tabs, words, style, changed, when, zones });
+        let _ = self.ivars().ui.set(Ui { _window: window, title, note, to, size, asks, go: go.into_super(), busy, status, show: show.into_super(), update: update.into_super(), pages, tabs, words, style, changed, when, zones });
         self.turn_to(0);
         self.show_time();
         self.menu();
@@ -561,8 +623,12 @@ impl App {
         let add = |m: &NSMenu, name: &str, a: Sel, key: &str, mine: bool| unsafe { let i = NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(name), Some(a), &ns(key)); if mine { i.setTarget(Some(self)) } m.addItem(&i) };
         let line = |m: &NSMenu| m.addItem(&NSMenuItem::separatorItem(mtm));
         let m = sub("Venus");
-        add(&m, "About Venus", sel!(orderFrontStandardAboutPanel:), "", false);
-        add(&m, "Latest Version…", sel!(website:), "", true);
+        add(&m, "About Venus", sel!(about:), "", true);
+        add(&m, "Licences", sel!(licences:), "", true);
+        add(&m, "Check for Updates…", sel!(checkUpdate:), "", true);
+        add(&m, "Check Once a Day", sel!(daily:), "", true);
+        if let Some(i) = m.itemWithTitle(&ns("Check Once a Day")) { i.setState(if update::daily() { NSControlStateValueOn } else { NSControlStateValueOff }) }
+        add(&m, "What's New", sel!(website:), "", true);
         line(&m);
         add(&m, "Add to Raycast", sel!(addRaycast:), "", true);
         add(&m, "Add the \"venus\" Command", sel!(addCommand:), "", true);

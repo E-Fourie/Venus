@@ -12,6 +12,7 @@ mod raycast;
 mod text;
 mod time;
 mod types;
+mod update;
 
 use convert::{Options, Res};
 use serde_json::{json, Value};
@@ -37,6 +38,7 @@ const HELP: &str = "Venus converts files, text and times.
   venus types [files]                    what can become what
   venus mcp                              the MCP server, for Claude and other assistants
   venus raycast                          add or update the Raycast extension
+  venus update                           get the newest version; --check only looks
   venus link                             lets you type \"venus\" in any terminal
 
 Options: --to TYPE  --size SIZE  --quality 1-100  --folder DIR  --json";
@@ -91,9 +93,9 @@ pub fn change(files: &[PathBuf], act: &str, o: &Options) -> (Vec<PathBuf>, Vec<(
     (saved, failed)
 }
 
-struct Args { words: Vec<String>, to: Option<String>, json: bool, o: Options }
+struct Args { words: Vec<String>, to: Option<String>, json: bool, look: bool, o: Options }
 fn parse(list: Vec<String>) -> Res<Args> {
-    let mut a = Args { words: vec![], to: None, json: false, o: Options::default() };
+    let mut a = Args { words: vec![], to: None, json: false, look: false, o: Options::default() };
     let mut it = list.into_iter();
     while let Some(x) = it.next() {
         let (k, stuck) = match x.split_once('=') { Some((k, v)) if k.starts_with("--") => (k.to_string(), Some(v.to_string())), _ => (x.clone(), None) };
@@ -104,6 +106,7 @@ fn parse(list: Vec<String>) -> Res<Args> {
             "--quality" | "-q" => a.o.quality = value()?.parse().ok().filter(|q| (1..=100).contains(q)).ok_or("--quality is from 1 to 100.")?,
             "--folder" | "-f" => a.o.folder = Some(value()?.into()),
             "--json" => a.json = true,
+            "--check" => a.look = true,
             "--" => a.words.extend(it.by_ref()),
             _ if k.starts_with("--") => return Err(format!("There's no {k}. venus --help lists what there is.")),
             _ => a.words.push(x),
@@ -125,7 +128,7 @@ fn main() {
 }
 fn cli(mut list: Vec<String>) -> Res<()> {
     let cmd = list.first().cloned().unwrap_or_default();
-    const COMMANDS: [&str; 20] = ["revcomp", "rna", "dna", "protein", "merge", "compress", "split", "extract", "delete", "rotate", "resize", "combine", "case", "time", "types", "mcp", "raycast", "link", "convert", "version"];
+    const COMMANDS: [&str; 21] = ["update", "revcomp", "rna", "dna", "protein", "merge", "compress", "split", "extract", "delete", "rotate", "resize", "combine", "case", "time", "types", "mcp", "raycast", "link", "convert", "version"];
     if cmd.is_empty() || matches!(cmd.as_str(), "help" | "--help" | "-h") { say(HELP); return Ok(()) }
     if matches!(cmd.as_str(), "--version" | "-v") { say(env!("CARGO_PKG_VERSION")); return Ok(()) }
     if COMMANDS.contains(&cmd.as_str()) { list.remove(0); }
@@ -141,7 +144,14 @@ fn cli(mut list: Vec<String>) -> Res<()> {
             let quiet = a.words.first().is_some_and(|w| w == "sync");
             let r = if quiet { raycast::sync() } else { raycast::install().map(Some) };
             match r { Ok(Some(m)) => say(m), Ok(None) => {} Err(e) if quiet => eprintln!("{e}"), Err(e) => return Err(e) }
+            // For the extension to mention, once a day
+            if quiet { if let Ok(Some(v)) = update::check(false) { say(format!("UPDATE {v}")) } }
         }
+        "update" => match update::check(true)? {
+            None => say(format!("Venus {} is the newest version.", env!("CARGO_PKG_VERSION"))),
+            Some(v) if a.look => say(format!("Venus {v} is out. To get it: venus update")),
+            Some(v) => { update::install(&v)?; say(format!("Updated to Venus {v}.")) }
+        },
         "link" => say(raycast::link()?),
         "types" => {
             let c = choices(&paths(&a.words));

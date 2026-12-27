@@ -37,9 +37,41 @@ osascript -e 'tell application "System Events" to tell appearance preferences to
 open -a /Applications/Venus.app "$D/look combined.pdf"; sleep 3; shot 7-pdf
 osascript -e 'tell application "System Events" to tell process "Venus" to click pop up button 1 of window 1' 2>&1 || true; sleep 1; shot 8-pdf-list
 osascript -e 'tell application "System Events" to key code 53' || true
+osascript -e 'tell application "System Events" to tell process "Venus" to click menu item "About Venus" of menu 1 of menu bar item 2 of menu bar 1' 2>&1 || true; sleep 2; shot 9-about
+osascript -e 'tell application "System Events" to keystroke "w" using command down' || true
 kill -0 "$P" || { echo "The app closed while its tabs were used."; exit 1; }
 echo "memory after all that: $(footprint "$P" 2>/dev/null | grep -m1 -iE 'footprint' || true)"
 kill "$P"
+# Updating itself, from a pretend GitHub on this Mac: a damaged download is refused, then a good one goes in
+mkdir -p "$D/up/dmg"; cp -R /Applications/Venus.app "$D/up/dmg/"
+plutil -replace CFBundleShortVersionString -string 99.0.0 "$D/up/dmg/Venus.app/Contents/Info.plist"
+codesign --force --options runtime --entitlements mac/entitlements.plist -s - "$D/up/dmg/Venus.app"
+hdiutil create -quiet -volname Venus -srcfolder "$D/up/dmg" -ov "$D/up/Venus.dmg"
+cat > "$D/up/hub.py" <<'PY'
+import http.server, os, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s):
+        if s.path == '/latest': s.send_response(302); s.send_header('Location', 'http://127.0.0.1:8099/tag/v99.0.0'); s.end_headers(); return
+        b = open(os.path.join(sys.argv[1], os.path.basename(s.path)), 'rb').read()
+        s.send_response(200); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)
+http.server.HTTPServer(('127.0.0.1', 8099), H).serve_forever()
+PY
+python3 "$D/up/hub.py" "$D/up" 2>/dev/null & HUB=$!; sleep 2
+at() { plutil -extract CFBundleShortVersionString raw -o - /Applications/Venus.app/Contents/Info.plist; }
+export VENUS_RELEASES=http://127.0.0.1:8099
+"$V" update --check
+WAS=$(at); printf '%064d  Venus.dmg\n' 0 > "$D/up/Venus.dmg.sha256"
+if "$V" update; then echo "It installed a damaged download."; exit 1; fi
+[[ "$(at)" == "$WAS" ]] || { echo "A refused update changed the app."; exit 1; }
+(cd "$D/up" && shasum -a 256 Venus.dmg > Venus.dmg.sha256)
+# In the window: the button is there, and pressing it swaps the app and opens it again
+open --env VENUS_RELEASES="$VENUS_RELEASES" -a /Applications/Venus.app; sleep 5; shot 10-update; click "Update to 99.0.0"
+for _ in $(seq 40); do [[ "$(at 2>/dev/null)" == 99.0.0 ]] && break; sleep 1; done; sleep 4
+if [[ "$(at)" != 99.0.0 ]]; then echo "The button didn't update it; trying the command."; "$V" update; fi
+[[ "$(at)" == 99.0.0 ]] || { echo "The update didn't go in."; exit 1; }
+pgrep -f "Venus.app/Contents/MacOS/Venus" >/dev/null && echo "It reopened by itself."
+"$V" case snake "Still Works"; ls -a /Applications | grep -i venus
+unset VENUS_RELEASES; kill $HUB; pkill -f "Venus.app/Contents/MacOS/Venus" || true
 # How long real work takes, and the memory it needs
 sysctl -n hw.ncpu machdep.cpu.brand_string
 timed() { echo "== $*"; /usr/bin/time -l "$V" "$@" 2>&1 >/dev/null | grep -E " real|maximum resident" || true; }

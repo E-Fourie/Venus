@@ -14,7 +14,13 @@ Needs a Mac with Apple silicon (M1 or newer) and macOS 12 or newer. Paste this i
 curl -fsSL https://raw.githubusercontent.com/E-Fourie/Venus/main/install.sh | bash
 ```
 
-If you have Raycast, Venus adds itself there. To update, run the same line again; the Raycast part updates with it.
+If you have Raycast, Venus adds itself there.
+
+**Updates.** Venus asks GitHub once a day whether there's a newer version, and shows an **Update** button when there is.
+It downloads the release, checks it against the release's checksum, swaps itself over and reopens; the Raycast part
+updates with it. You can also run **Update Venus** in Raycast or `venus update` in a terminal. Turn the daily check off
+in the **Venus** menu. Nothing about you or your files is sent. The checksum catches damaged downloads; what protects
+you from anyone else's version is that only the owner's GitHub account can publish releases here.
 
 You can also download [Venus.dmg](https://github.com/E-Fourie/Venus/releases/latest) and drag Venus to Applications.
 macOS will then say it can't check who made it, because it isn't signed with a paid Apple developer account. Open it
@@ -101,3 +107,8 @@ For Claude Desktop and others, choose **Venus → Copy MCP Settings** in the app
 
 The helpers start when there's something to convert and stop when it's done, so nothing stays in memory. A new version in
 `core/Cargo.toml` on `main` is built, tried on a Mac and released by GitHub Actions.
+
+## Licence
+
+Made by Elliott Fourie, under the [MIT licence](LICENSE). CAD support is [Open CASCADE Technology](https://dev.opencascade.org),
+under LGPL 2.1 with its exception. The app carries the licences of everything it's built with: **Venus → Licences**.

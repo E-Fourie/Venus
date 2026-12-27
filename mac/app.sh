@@ -17,6 +17,7 @@ cp build/helpers/venus-image build/helpers/venus-cad "$A/Helpers/"
 cp -R build/raycast "$A/Resources/raycast"
 cp LICENSE "$A/Resources/licences/Venus.txt"
 cp build/occt/*.txt "$A/Resources/licences/"
+python3 mac/licences.py core/Cargo.toml > "$A/Resources/licences/Rust libraries.txt"
 sed "s/VERSION/$VERSION/g" mac/Info.plist > "$A/Info.plist"
 I=build/Venus.iconset; rm -rf $I; mkdir -p $I
 for s in 16 32 128 256 512; do

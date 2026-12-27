@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { closeMainWindow, environment, getPreferenceValues, getSelectedFinderItems, Icon, launchCommand, LaunchType, open, popToRoot, showHUD, showInFinder, showToast, Toast } from "@raycast/api";
+import { Cache, closeMainWindow, environment, getPreferenceValues, getSelectedFinderItems, Icon, launchCommand, LaunchType, open, popToRoot, showHUD, showInFinder, showToast, Toast } from "@raycast/api";
 
 export const NOTHING = "Click a file in Finder first, then open Raycast.";
 /** Venus rose, lighter on dark so it stays readable. */
@@ -22,6 +22,14 @@ function app(): string {
   return found;
 }
 let synced = false;
+let newest: string | undefined;
+/** Mentions a new version, once a day. */
+function news(): string {
+  const cache = new Cache(), today = new Date().toDateString();
+  if (!newest || cache.get("told") === today) return "";
+  cache.set("told", today);
+  return `. Venus ${newest} is out: run Update Venus`;
+}
 /** Run Venus. With `input`, that's given to it as if piped in. */
 export function venus(args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -30,7 +38,8 @@ export function venus(args: string[], input?: string): Promise<string> {
     child.stdin?.end(input ?? "");
     if (!synced) {
       synced = true;
-      execFile(bin, ["raycast", "sync"], () => {}); // a newer app brings a newer extension
+      // A newer app brings a newer extension, and says if there's a newer one still
+      execFile(bin, ["raycast", "sync"], (_, out) => (newest = /^UPDATE (\S+)/m.exec(out ?? "")?.[1]));
     }
   });
 }
@@ -99,7 +108,7 @@ export async function convert({ files, to, size, tool, detail }: Job): Promise<v
   clearTimeout(hint);
   if (!failed.length) {
     await toast.hide();
-    await showHUD(`Saved ${called(saved)}`);
+    await showHUD(`Saved ${called(saved)}${news()}`);
     return;
   }
   toast.style = Toast.Style.Failure;
