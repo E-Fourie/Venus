@@ -3,6 +3,7 @@ name: On a Mac
 on:
   push:
     paths-ignore: ['**.md']
+  workflow_dispatch: # or by hand, from the Actions tab
 permissions: { contents: read }
 jobs:
   mac:
