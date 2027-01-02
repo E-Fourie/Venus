@@ -11,7 +11,9 @@ const NAMES: &[(&str, &str)] = &[
     ("mst", "America/Denver"), ("mdt", "America/Denver"), ("mt", "America/Denver"), ("pst", "America/Los_Angeles"), ("pdt", "America/Los_Angeles"), ("pt", "America/Los_Angeles"),
     ("bst", "Europe/London"), ("wet", "Europe/Lisbon"), ("cet", "Europe/Paris"), ("cest", "Europe/Paris"), ("eet", "Europe/Athens"), ("eest", "Europe/Athens"), ("msk", "Europe/Moscow"),
     ("ist", "Asia/Kolkata"), ("jst", "Asia/Tokyo"), ("kst", "Asia/Seoul"), ("sgt", "Asia/Singapore"), ("hkt", "Asia/Hong_Kong"), ("wib", "Asia/Jakarta"), ("sast", "Africa/Johannesburg"), ("brt", "America/Sao_Paulo"),
-    ("canberra", "Australia/Sydney"), ("wa", "Australia/Perth"), ("western australia", "Australia/Perth"), ("gold coast", "Australia/Brisbane"), ("cairns", "Australia/Brisbane"), ("bali", "Asia/Makassar"), ("denpasar", "Asia/Makassar"),
+    ("canberra", "Australia/Canberra"), ("act", "Australia/Canberra"), ("australian capital territory", "Australia/Canberra"), ("nsw", "Australia/Sydney"), ("new south wales", "Australia/Sydney"), ("vic", "Australia/Melbourne"), ("victoria", "Australia/Melbourne"),
+    ("qld", "Australia/Brisbane"), ("queensland", "Australia/Brisbane"), ("wa", "Australia/Perth"), ("western australia", "Australia/Perth"), ("sa", "Australia/Adelaide"), ("south australia", "Australia/Adelaide"), ("tas", "Australia/Hobart"), ("tasmania", "Australia/Hobart"), ("nt", "Australia/Darwin"), ("northern territory", "Australia/Darwin"),
+    ("gold coast", "Australia/Brisbane"), ("cairns", "Australia/Brisbane"), ("bali", "Asia/Makassar"), ("denpasar", "Asia/Makassar"),
     ("new zealand", "Pacific/Auckland"), ("wellington", "Pacific/Auckland"), ("christchurch", "Pacific/Auckland"), ("queenstown", "Pacific/Auckland"),
     ("uk", "Europe/London"), ("england", "Europe/London"), ("scotland", "Europe/London"), ("edinburgh", "Europe/London"), ("manchester", "Europe/London"), ("ireland", "Europe/Dublin"), ("france", "Europe/Paris"), ("germany", "Europe/Berlin"), ("munich", "Europe/Berlin"), ("frankfurt", "Europe/Berlin"), ("hamburg", "Europe/Berlin"),
     ("spain", "Europe/Madrid"), ("barcelona", "Europe/Madrid"), ("italy", "Europe/Rome"), ("milan", "Europe/Rome"), ("switzerland", "Europe/Zurich"), ("geneva", "Europe/Zurich"), ("netherlands", "Europe/Amsterdam"), ("sweden", "Europe/Stockholm"), ("norway", "Europe/Oslo"), ("denmark", "Europe/Copenhagen"), ("finland", "Europe/Helsinki"), ("greece", "Europe/Athens"), ("turkey", "Europe/Istanbul"), ("ukraine", "Europe/Kyiv"),
@@ -22,8 +24,11 @@ const NAMES: &[(&str, &str)] = &[
     ("japan", "Asia/Tokyo"), ("osaka", "Asia/Tokyo"), ("korea", "Asia/Seoul"), ("south korea", "Asia/Seoul"), ("vietnam", "Asia/Ho_Chi_Minh"), ("hanoi", "Asia/Ho_Chi_Minh"), ("saigon", "Asia/Ho_Chi_Minh"), ("thailand", "Asia/Bangkok"), ("philippines", "Asia/Manila"), ("malaysia", "Asia/Kuala_Lumpur"), ("uae", "Asia/Dubai"), ("abu dhabi", "Asia/Dubai"), ("israel", "Asia/Jerusalem"), ("tel aviv", "Asia/Jerusalem"),
     ("south africa", "Africa/Johannesburg"), ("cape town", "Africa/Johannesburg"), ("durban", "Africa/Johannesburg"), ("egypt", "Africa/Cairo"), ("kenya", "Africa/Nairobi"), ("nigeria", "Africa/Lagos"), ("brazil", "America/Sao_Paulo"), ("rio", "America/Sao_Paulo"), ("rio de janeiro", "America/Sao_Paulo"), ("argentina", "America/Argentina/Buenos_Aires"),
 ];
-/// Shown when nobody says where to.
-pub const USUAL: [&str; 9] = ["UTC", "Europe/London", "Europe/Paris", "America/New_York", "America/Los_Angeles", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney"];
+/// Shown when nobody says where to: the Australian states and territories first, then the usual places.
+pub const STATES: [(&str, &str); 8] = [("Australia/Sydney", "NSW"), ("Australia/Melbourne", "VIC"), ("Australia/Brisbane", "QLD"), ("Australia/Perth", "WA"), ("Australia/Adelaide", "SA"), ("Australia/Hobart", "TAS"), ("Australia/Canberra", "ACT"), ("Australia/Darwin", "NT")];
+pub const USUAL: [&str; 8] = ["UTC", "Europe/London", "Europe/Paris", "America/New_York", "America/Los_Angeles", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo"];
+/// Then everywhere else, by name: the zones in the tz database's zone.tab, which leaves out old names for the same place.
+pub const REST: &str = include_str!("zones.txt");
 
 pub fn home() -> Tz {
     iana_time_zone::get_timezone().ok().and_then(|n| n.parse().ok()).unwrap_or(Tz::UTC)
@@ -49,7 +54,8 @@ pub fn place(z: Tz) -> String {
     if let Some(o) = n.strip_prefix("Etc/GMT") {
         return format!("UTC{}", if let Some(x) = o.strip_prefix('-') { format!("+{x}") } else { o.replace('+', "-") });
     }
-    n.rsplit('/').next().unwrap_or(n).replace('_', " ")
+    let city = n.rsplit('/').next().unwrap_or(n).replace('_', " ");
+    match STATES.iter().find(|(z, _)| *z == n) { Some((_, state)) => format!("{city}, {state}"), None => city }
 }
 
 fn clock(w: &str, next: Option<&str>) -> Option<(NaiveTime, usize)> {
@@ -256,6 +262,11 @@ mod tests {
         assert_eq!((s.time.as_str(), s.date.as_str(), s.offset.as_str(), s.short.as_str(), s.days), ("11:00 pm", "Thu 8 Jan 2026", "UTC-5", "EST", -1));
         assert_eq!(show(&m, zone("mumbai").unwrap()).offset, "UTC+5:30");
         assert_eq!(place(zone("utc+8").unwrap()), "UTC+8");
+    }
+    #[test]
+    fn every_zone_is_known() {
+        for n in STATES.iter().map(|(z, _)| *z).chain(USUAL).chain(REST.lines()) { assert!(n.parse::<Tz>().is_ok(), "{n}") }
+        for (s, want) in [("nsw", "Sydney, NSW"), ("Victoria", "Melbourne, VIC"), ("queensland", "Brisbane, QLD"), ("wa", "Perth, WA"), ("south australia", "Adelaide, SA"), ("tas", "Hobart, TAS"), ("canberra", "Canberra, ACT"), ("northern territory", "Darwin, NT")] { assert_eq!(place(zone(s).unwrap()), want) }
     }
     #[test]
     fn clock_changes() {

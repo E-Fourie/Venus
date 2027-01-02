@@ -22,7 +22,7 @@ const IN: f64 = W - 2. * M;
 const SIZES: &str = "As it is, or 50%, 1200, 500 KB";
 
 struct Ui { _window: Retained<NSWindow>, title: Retained<NSTextField>, note: Retained<NSTextField>, to: Retained<Drop>, size: Retained<NSTextField>, asks: Retained<NSTextField>, go: Retained<NSButton>, busy: Retained<NSProgressIndicator>, status: Retained<NSTextField>, show: Retained<NSButton>, update: Retained<NSButton>,
-    pages: Vec<Retained<Skin>>, tabs: Vec<Retained<Pill>>, words: Retained<NSTextView>, style: Retained<Drop>, changed: Retained<NSTextView>, when: Retained<NSTextField>, zones: Retained<NSTextField> }
+    pages: Vec<Retained<Skin>>, tabs: Vec<Retained<Pill>>, words: Retained<NSTextView>, style: Retained<Drop>, changed: Retained<NSTextView>, when: Retained<NSTextField>, zones: Retained<NSTextView> }
 #[derive(Default)]
 struct Ivars { ui: OnceCell<Ui>, files: RefCell<Vec<PathBuf>>, ids: RefCell<Vec<String>>, saved: RefCell<Vec<PathBuf>>, version: RefCell<String> }
 
@@ -598,7 +598,7 @@ impl App {
         let q = u.when.stringValue().to_string();
         let lines: Vec<Vec<String>> = match time::read(if q.trim().is_empty() { "now" } else { &q }, chrono::Utc::now(), time::home()) {
             Err(e) => vec![vec![e]],
-            Ok(m) => std::iter::once(m.from).chain(places(&m)).map(|z| { let s = time::show(&m, z); vec![s.place, s.time, s.date] }).chain(m.note.clone().map(|n| vec![n])).collect(),
+            Ok(m) => std::iter::once(m.from).chain(places(&m, true)).map(|z| { let s = time::show(&m, z); vec![s.place, s.time, s.date] }).chain(m.note.clone().map(|n| vec![n])).collect(),
         };
         let para = NSMutableParagraphStyle::new();
         para.setMinimumLineHeight(28.);
@@ -615,7 +615,8 @@ impl App {
                 all.appendAttributedString(&piece);
             }
         }
-        u.zones.setAttributedStringValue(&all);
+        if let Some(t) = unsafe { u.zones.textStorage() } { t.setAttributedString(&all) }
+        u.zones.scrollPoint(NSPoint::new(0., 0.)); // a new time starts from the top
     }
 
     fn build(&self) {
@@ -721,14 +722,14 @@ impl App {
 
         // Text
         let v = &pages[1];
-        let area = |y: f64, edit: bool| {
-            let c = card(rect(M, y, IN, 142.), 18.);
-            let s = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(8., 8., IN - 16., 126.));
+        let area = |v: &Skin, y: f64, h: f64, edit: bool| {
+            let c = card(rect(M, y, IN, h), 18.);
+            let s = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(8., 8., IN - 16., h - 16.));
             s.setHasVerticalScroller(true);
             s.setScrollerStyle(NSScrollerStyle::Overlay);
             s.setBorderType(NSBorderType::NoBorder);
             s.setDrawsBackground(false);
-            let t = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0., 0., IN - 16., 126.));
+            let t = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0., 0., IN - 16., h - 16.));
             t.setDrawsBackground(false);
             t.setFont(Some(&NSFont::systemFontOfSize(14.)));
             t.setTextColor(Some(&tone(INK)));
@@ -745,12 +746,12 @@ impl App {
             v.addSubview(&c);
             t
         };
-        let words = area(84., true);
+        let words = area(v, 84., 142., true);
         words.setDelegate(Some(ProtocolObject::from_ref(self)));
         let style = popup(&row(v, 236., "Style").0);
         for (_, n, _) in text::STYLES { style.addItemWithTitle(&ns(n)) }
         unsafe { style.setTarget(Some(self)); style.setAction(Some(sel!(styled:))) };
-        let changed = area(290., false);
+        let changed = area(v, 290., 142., false);
         v.addSubview(&Pill::make(self, "Copy", rect(W - M - 100., 442., 100., 38.), Kindness::Go, sel!(copyText:)));
 
         // Time
@@ -759,12 +760,7 @@ impl App {
         let when = field(&c, rect(14., 13., IN - 28., 22.), 16., "3pm Friday Sydney to London");
         unsafe { when.setDelegate(Some(ProtocolObject::from_ref(self))) };
         v.addSubview(&c);
-        let c = card(rect(M, 144., IN, 336.), 18.);
-        let zones = label("", rect(14., 12., IN - 28., 312.), 14., INK);
-        zones.setSelectable(true);
-        zones.setAllowsEditingTextAttributes(true); // keeps the columns' looks while text is being selected
-        c.addSubview(&zones);
-        v.addSubview(&c);
+        let zones = area(v, 144., 336., false);
 
         window.setContentView(Some(&sky));
         window.center();

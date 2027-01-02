@@ -72,7 +72,7 @@ fn call(name: &str, a: &Value) -> Res<(String, Value)> {
         "convert_time" => {
             let mut m = time::read(&need("time")?, chrono::Utc::now(), time::home())?;
             for p in a["to"].as_array().unwrap_or(&vec![]) { let p = p.as_str().unwrap_or(""); m.to.push(time::zone(p).ok_or(format!("I don't know the place \"{p}\". Try the nearest big city."))?) }
-            let v = zones(&m, &places(&m));
+            let v = zones(&m, &places(&m, false));
             let line = |r: &Value| format!("{}: {} {} ({})", r["place"].as_str().unwrap(), r["time"].as_str().unwrap(), r["date"].as_str().unwrap(), r["offset"].as_str().unwrap());
             let mut l = vec![line(&v["from"])];
             l.extend(v["to"].as_array().unwrap().iter().map(line));

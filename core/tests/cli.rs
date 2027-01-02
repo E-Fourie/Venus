@@ -163,6 +163,12 @@ fn text_and_time() {
     assert_eq!(serde_json::from_str::<Value>(&ok(&[&"case", &"all", &"a b"])).unwrap()[6]["text"], "a_b");
     let v: Value = serde_json::from_str(&ok(&[&"time", &"2026-07-01 3pm Sydney to London", &"--json"])).unwrap();
     assert_eq!((v["to"][0]["time"].as_str(), v["to"][0]["place"].as_str()), (Some("6:00 am"), Some("London")));
+    // With nowhere asked for: the states first, then the usual places, and with --all every zone once
+    let list = |a: &[&dyn AsRef<std::ffi::OsStr>]| serde_json::from_str::<Value>(&ok(a)).unwrap()["to"].as_array().unwrap().iter().map(|r| r["zone"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (few, every) = (list(&[&"time", &"3pm Tokyo", &"--json"]), list(&[&"time", &"3pm Tokyo", &"--json", &"--all"]));
+    assert!(few.len() < 20 && every.len() > 400 && every.starts_with(&few), "{} {}", few.len(), every.len());
+    assert!(few[..9].iter().filter(|z| z.starts_with("Australia/")).count() == 8, "{few:?}");
+    assert_eq!(every.iter().collect::<std::collections::HashSet<_>>().len(), every.len());
     assert!(fails(&[&"time", &"3pm narnia"]).contains("narnia"));
 }
 #[test]

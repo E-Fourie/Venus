@@ -10,10 +10,11 @@ export default function Time() {
   const [text, setText] = useState("");
   // The answer or what's wrong with it: half-typed times are normal, so they're not errors
   const { data, isLoading } = usePromise(
-    (t: string) => venus(["time", "--json", "--", t.trim() || "now"]).then((o) => ({ answer: JSON.parse(o) as Answer, why: "" }), (e: Error) => ({ answer: null, why: e.message })),
+    (t: string) => venus(["time", "--all", "--json", "--", t.trim() || "now"]).then((o) => ({ answer: JSON.parse(o) as Answer, why: "" }), (e: Error) => ({ answer: null, why: e.message })),
     [text],
   );
   const a = data?.answer;
+  const all = a ? [a.from, ...a.to].map((x) => `${x.place}: ${x.time} ${x.date}`).join("\n") : "";
   const row = (r: Row, first = false) => {
     const said = `${r.time} ${r.date} (${r.place})`;
     return (
@@ -27,7 +28,7 @@ export default function Time() {
           <ActionPanel>
             <Action.CopyToClipboard title="Copy Time" content={said} />
             <Action.Paste title="Paste Time" content={said} />
-            <Action.CopyToClipboard title="Copy All Places" content={a ? [a.from, ...a.to].map((x) => `${x.place}: ${x.time} ${x.date}`).join("\n") : ""} shortcut={{ modifiers: ["cmd", "shift"], key: "c" }} />
+            <Action.CopyToClipboard title="Copy All Places" content={all} shortcut={{ modifiers: ["cmd", "shift"], key: "c" }} />
             <Action.CopyToClipboard title="Copy as ISO 8601" content={r.iso} />
             <Action.CopyToClipboard title="Copy as Unix Time" content={String(a?.unix)} />
           </ActionPanel>

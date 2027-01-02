@@ -35,6 +35,7 @@ const HELP: &str = "Venus converts files, text and times.
   venus revcomp plasmid.gb               the other strand; also venus rna, dna and protein
   venus case snake \"Some text\"           or pipe text in; venus case lists the styles
   venus time \"3pm Friday Sydney to London\"
+  venus time 3pm --all                   in every time zone, the Australian states first
   venus types [files]                    what can become what
   venus mcp                              the MCP server, for Claude and other assistants
   venus raycast                          add or update the Raycast extension
@@ -47,13 +48,14 @@ pub fn zones(m: &time::Moment, wanted: &[chrono_tz::Tz]) -> Value {
     let row = |z| { let s = time::show(m, z); json!({ "place": s.place, "zone": s.zone.name(), "time": s.time, "date": s.date, "offset": s.offset, "short": s.short, "days": s.days, "iso": s.iso }) };
     json!({ "from": row(m.from), "to": wanted.iter().map(|z| row(*z)).collect::<Vec<_>>(), "note": m.note, "unix": m.at.timestamp(), "utc": m.at.format("%Y-%m-%dT%H:%M:%SZ").to_string() })
 }
-/// Where to show a time: the places asked for, or home and the usual ones.
-pub fn places(m: &time::Moment) -> Vec<chrono_tz::Tz> {
+/// Where to show a time: the places asked for, or home, the Australian states and the usual ones, then `every` other zone.
+pub fn places(m: &time::Moment, every: bool) -> Vec<chrono_tz::Tz> {
     if !m.to.is_empty() { return m.to.clone() }
     let mut l = vec![time::home()];
-    l.extend(time::USUAL.iter().filter_map(|n| n.parse::<chrono_tz::Tz>().ok()));
-    let mut seen = vec![m.from.name()];
-    l.retain(|z: &chrono_tz::Tz| !seen.contains(&z.name()) && { seen.push(z.name()); true });
+    let rest = if every { time::REST } else { "" };
+    l.extend(time::STATES.iter().map(|(z, _)| *z).chain(time::USUAL).chain(rest.lines()).filter_map(|n| n.parse::<chrono_tz::Tz>().ok()));
+    let mut seen = std::collections::HashSet::from([m.from.name()]);
+    l.retain(|z: &chrono_tz::Tz| seen.insert(z.name()));
     l
 }
 /// What a selection can become, for lists to choose from.
@@ -95,9 +97,9 @@ pub fn change(files: &[PathBuf], act: &str, o: &Options) -> (Vec<PathBuf>, Vec<(
     (saved, failed)
 }
 
-struct Args { words: Vec<String>, to: Option<String>, json: bool, look: bool, o: Options }
+struct Args { words: Vec<String>, to: Option<String>, json: bool, look: bool, every: bool, o: Options }
 fn parse(list: Vec<String>) -> Res<Args> {
-    let mut a = Args { words: vec![], to: None, json: false, look: false, o: Options::default() };
+    let mut a = Args { words: vec![], to: None, json: false, look: false, every: false, o: Options::default() };
     let mut it = list.into_iter();
     while let Some(x) = it.next() {
         let (k, stuck) = match x.split_once('=') { Some((k, v)) if k.starts_with("--") => (k.to_string(), Some(v.to_string())), _ => (x.clone(), None) };
@@ -109,6 +111,7 @@ fn parse(list: Vec<String>) -> Res<Args> {
             "--folder" | "-f" => a.o.folder = Some(value()?.into()),
             "--json" => a.json = true,
             "--check" => a.look = true,
+            "--all" => a.every = true,
             "--" => a.words.extend(it.by_ref()),
             _ if k.starts_with("--") => return Err(format!("There's no {k}. venus --help lists what there is.")),
             _ => a.words.push(x),
@@ -174,7 +177,7 @@ fn cli(mut list: Vec<String>) -> Res<()> {
             if q.trim().is_empty() { q = "now".into() }
             if let Some(t) = &a.to { q = format!("{q} to {t}") }
             let m = time::read(&q, chrono::Utc::now(), time::home())?;
-            let v = zones(&m, &places(&m));
+            let v = zones(&m, &places(&m, a.every));
             if a.json { say(v); return Ok(()) }
             for r in std::iter::once(&v["from"]).chain(v["to"].as_array().unwrap()) { let g = |k: &str| r[k].as_str().unwrap_or("").to_string(); say(format!("{:16}{:>9}  {:16}  {}", g("place"), g("time"), g("date"), if g("short").is_empty() { g("offset") } else { format!("{} ({})", g("offset"), g("short")) })) }
             if let Some(n) = m.note { say(n) }

@@ -39,7 +39,7 @@ once, then allow it in System Settings → Privacy & Security.
 | 3D and CAD (STL, OBJ, 3MF, STEP, IGES, BREP, GLB, glTF, PLY, OFF) | STL, 3MF, STEP, OBJ, IGES, DXF, GLB, PLY, BREP, OFF |
 | DNA, RNA and protein (SnapGene `.dna`, GenBank, EMBL, FASTA, FASTQ, Sanger `.ab1`, also gzipped) | FASTA `.fa`, GenBank, GFF3, CSV, FASTQ, the reverse complement, RNA, DNA, protein |
 | Text | UPPERCASE, lowercase, Title Case, Sentence case, camelCase, PascalCase, snake_case, CONSTANT_CASE, kebab-case and more |
-| A time | The same time anywhere, allowing for daylight saving |
+| A time | The same time in every time zone, Australian states first, allowing for daylight saving |
 
 Select several files of the same type to convert them all at once. If they're different types, Venus asks you to select
 one type. Combining into one PDF and resizing images work with a mix.
@@ -90,6 +90,7 @@ venus plasmid.dna --to fa
 venus revcomp plasmid.gb
 venus case snake "Some Text"
 venus time "3pm Friday Sydney to London"
+venus time 3pm --all
 venus --help
 ```
 
